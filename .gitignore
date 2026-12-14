@@ -1,0 +1,27 @@
+# Build artifacts
+/build/
+/build-zig/
+/out/
+# Local libcurl built by tools/build_curl_zig.sh (Windows dev only; not vendored)
+/.curlbuild/
+/third_party/curl-prefix/
+*.exe
+*.obj
+*.o
+*.a
+*.so
+*.dll
+*.lib
+*.pdb
+*.ilk
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Python toolchain cache (zig/cmake/ninja installed via pip, not tracked)
+__pycache__/
+*.pyc

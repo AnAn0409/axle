@@ -1,0 +1,179 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [gcc, clang]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build libcurl4-openssl-dev \
+            ${{ matrix.compiler == 'clang' && 'clang' || 'g++' }}
+
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_CXX_COMPILER=${{ matrix.compiler == 'clang' && 'clang++' || 'g++' }}
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Unit tests
+        run: ./build/axle_tests
+
+      - name: Platform adapter test
+        run: ./build/axle_test_platform
+
+      - name: Client integration test
+        run: ./build/axle_test_client
+
+      - name: Fault injection test
+        run: ./build/axle_test_fault
+
+      - name: Boundary verification (throw / port-occupied / overload)
+        run: ./build/axle_test_boundary
+
+      - name: Plugin mode test
+        run: ./build/axle_test_plugin ./build/lamps_plugin.so
+
+      - name: Host CLI + plugin fail-fast
+        run: ./build/axle_test_host ./build/axle_host
+
+      - name: Parallel ctest smoke (per-test port isolation)
+        run: (cd build && ctest -j4 --output-on-failure)
+
+      - name: axle-gen codegen verification
+        run: |
+          python3 -m pip install --quiet pyyaml
+          BUILD=build CXX=${{ matrix.compiler == 'clang' && 'clang++' || 'g++' }} \
+            bash tools/ci/codegen_check.sh
+
+      - name: Soak + fault injection
+        run: ./build/axle_soak
+
+      - name: Leak soak (30s, thread/RSS stability)
+        run: bash tools/soak.sh 30
+
+      - name: Red line — no raw thread in business code
+        run: bash tools/ci/check_no_raw_thread.sh
+
+  sanitizer:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        san: [address, undefined, thread]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ libcurl4-openssl-dev
+      - name: Configure (${{ matrix.san }})
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_CXX_COMPILER=g++
+          -DAXLE_SANITIZER=${{ matrix.san }}
+      - name: Build
+        run: cmake --build build
+      - name: All tests under sanitizer (except spikes)
+        run: (cd build && ctest --output-on-failure)
+        env:
+          ASAN_OPTIONS: detect_leaks=1
+          UBSAN_OPTIONS: print_stacktrace=1
+          TSAN_OPTIONS: halt_on_error=1
+
+  tls:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain + OpenSSL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ libssl-dev openssl libcurl4-openssl-dev
+      - name: Configure (TLS)
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DAXLE_WITH_TLS=ON
+      - name: Build
+        run: cmake --build build
+      - name: Tests (TLS build)
+        run: (cd build && ctest --output-on-failure)
+      - name: mTLS smoke
+        run: bash tools/ci/tls_smoke.sh
+
+  host-systemd:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ libcurl4-openssl-dev
+      - name: Build host + stall fixture
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target axle_host stall_plugin
+      - name: systemd闭环 — host + stall plugin
+        run: >
+          AXLE_SYSTEMD_SYSTEM=1 bash tools/systemd_test.sh
+          "$(pwd)/build/axle_host" "$(pwd)/build/stall_plugin.so"
+
+  sdk-consume:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ libcurl4-openssl-dev
+      - name: SDK consume (package -> extract -> template curl -> adapters demo)
+        run: bash tools/ci/sdk_consume.sh
+
+  cross-aarch64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cross toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++-aarch64-linux-gnu
+      # libcurl is a hard dependency, but apt has no arm64 dev package here, so
+      # cross-compile a minimal aarch64 copy (static, HTTP-only, no TLS) just to
+      # satisfy find_package + link for this compile-verification job. Functional
+      # TLS/HTTP behaviour is exercised on the x86 jobs against the system curl.
+      - name: Cross-build libcurl (aarch64, static, HTTP-only)
+        run: |
+          curl -fsSL https://curl.se/download/curl-8.24.0.tar.gz | tar xz
+          cmake -G Ninja -S curl-8.24.0 -B curl-arm \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc \
+            -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
+            -DCMAKE_INSTALL_PREFIX=$PWD/curl-arm-prefix \
+            -DBUILD_SHARED_LIBS=OFF -DBUILD_CURL_EXE=OFF -DBUILD_EXAMPLES=OFF \
+            -DBUILD_LIBCURL_DOCS=OFF -DBUILD_MISC_DOCS=OFF -DENABLE_CURL_MANUAL=OFF \
+            -DCURL_ENABLE_SSL=OFF -DHTTP_ONLY=ON \
+            -DCURL_ZLIB=OFF -DCURL_BROTLI=OFF -DCURL_ZSTD=OFF \
+            -DCURL_USE_LIBPSL=OFF -DUSE_LIBIDN2=OFF
+          cmake --build curl-arm
+          cmake --install curl-arm
+      - name: Configure (aarch64)
+        run: >
+          cmake -S . -B build-arm -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_CXX_COMPILER=aarch64-linux-gnu-g++
+          -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64
+          -DTHREADS_PREFER_PTHREAD_FLAG=ON
+          -DCMAKE_PREFIX_PATH=$PWD/curl-arm-prefix
+      - name: Build (aarch64)
+        run: cmake --build build-arm

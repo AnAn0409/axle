@@ -1,0 +1,29 @@
+{
+  "openapi": "3.0.3",
+  "paths": {
+    "/jobs": {
+      "get": { "x-axle-kind": "sync" },
+      "post": { "x-axle-kind": "sync" }
+    },
+    "/jobs/{id}/run": { "post": { "x-axle-kind": "async", "x-axle-deadline-ms": 2000 } },
+    "/jobs/{id}/events": { "get": { "x-axle-kind": "sse" } }
+  },
+  "components": {
+    "schemas": {
+      "Job": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string" },
+          "pct": { "type": "integer" },
+          "done": { "type": "boolean" },
+          "tags": { "type": "array", "items": { "type": "string" } },
+          "owner": { "$ref": "#/components/schemas/User" }
+        }
+      },
+      "User": {
+        "type": "object",
+        "properties": { "id": { "type": "string" }, "name": { "type": "string" } }
+      }
+    }
+  }
+}

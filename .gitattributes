@@ -1,0 +1,14 @@
+# Normalize line endings: LF in repo and working tree (Linux-targeted project).
+# Prevents Windows tools from introducing CRLF "fake diffs".
+* text=auto eol=lf
+
+# Windows batch scripts must keep CRLF to run correctly.
+*.bat text eol=crlf
+
+# Binary assets — never touch line endings.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary

@@ -1,0 +1,24 @@
+# Axle reference systemd unit (see docs/DEPLOYMENT.md).
+# Adjust ExecStart/config paths, CPUQuota/MemoryMax to your platform.
+[Unit]
+Description=Axle control-plane service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+ExecStart=/opt/myapp/bin/axle_host --config /etc/myapp/axle.json
+WatchdogSec=10
+# TimeoutStopSec MUST exceed lifecycle.shutdown drain_timeout + unload budget.
+TimeoutStopSec=12
+Restart=on-failure
+RestartSec=5
+# cgroup limits live here (the supervisor), not in axle.json.
+CPUQuota=100%
+MemoryMax=64M
+# Hardening (optional, tune to platform):
+NoNewPrivileges=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

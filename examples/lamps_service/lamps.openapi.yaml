@@ -1,0 +1,44 @@
+# lamps.openapi.yaml — 车灯控制面接口定义文件
+openapi: 3.0.3
+info:    { title: lamps, version: 1.0.0 }
+
+x-axle-executor: lamps          # async/sse 任务的后台执行组名
+
+paths:
+  /lamps/{id}:                              # 单灯状态查询（path 参数）
+    get: { x-axle-kind: sync, x-axle-out: LampState }
+
+  /lamps/query:                             # 批量查询（查询走 POST+body）
+    post: { x-axle-in: LampIds,  x-axle-out: LampList }
+
+  /lamps/open:                              # 开指定灯
+    post: { x-axle-in: LampIds,  x-axle-out: LampList }
+
+  /lamps/close:                             # 关指定灯
+    post: { x-axle-in: LampIds,  x-axle-out: LampList }
+
+  /lamps/brightness:                        # 调亮度：多个灯各差分值
+    post: { x-axle-in: BrightnessReq, x-axle-out: BrightnessRsp }
+
+  /lamps/selfTest:                          # 异步长任务：受理→轮询，20s 上限
+    post: { x-axle-kind: async, x-axle-deadline-ms: 20000,
+            x-axle-in: LampIds, x-axle-out: SelfTestResult }
+
+  /lamps/events:                            # SSE：灯状态变化持续推送
+    get: { x-axle-kind: sse, x-axle-out: LampEvent }
+
+components:
+  schemas:
+    LampIds:        { type: object, properties: { ids: { type: array, items: { type: integer } } },
+                      required: [ids] }
+    LampState:      { type: object, properties: { id: {type: integer}, "on": {type: boolean},
+                                                  brightness: {type: integer} } }
+    LampList:       { type: object, properties: { items: { type: array, items: { $ref: '#/components/schemas/LampState' } } } }
+    BrightnessReq:  { type: object, properties: { ids: { type: array, items: { type: integer } },
+                                                  delta: { type: integer } }, required: [ids, delta] }
+    LampReading:    { type: object, properties: { id: {type: integer}, lum: {type: integer}, ok: {type: boolean} } }
+    BrightnessRsp:  { type: object, properties: { items: { type: array, items: { $ref: '#/components/schemas/LampReading' } } } }
+    SelfTestResult: { type: object, properties: { passed: { type: array, items: { type: integer } },
+                                                  failed: { type: array, items: { type: integer } } } }
+    LampEvent:      { type: object, properties: { id: {type: integer}, "on": {type: boolean},
+                                                  ts_ms: {type: integer} } }

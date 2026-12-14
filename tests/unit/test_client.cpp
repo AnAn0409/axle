@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: Apache-2.0
+// Axle client integration test (libcurl transport): unary get/post/idempotency,
+// EventSource SSE, plus the data plane — get_stream, download, resumable
+// download (Range/206) and the per-call latency metric.
+#include "axle/axle.h"
+#include "test_port.h"
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <thread>
+
+int main() {
+  int fail = 0;
+  auto ck = [&](bool c, const char* m) { if (!c) { std::printf("FAIL %s\n", m); ++fail; } };
+
+  axle::Config cfg = axle::Config::defaults();
+  cfg.transports[0].port = test_port(0);
+  cfg.admin_enabled = false;
+  axle::Server srv(cfg);
+  srv.get("/state", [](const axle::Request&, axle::Response& r) { r.json({{"status", "ok"}}); });
+  srv.post("/echo", [](const axle::Request& req, axle::Response& r) { r.json({{"got", req.body}}); });
+  srv.sse("/stream", [&srv](const axle::Request&, axle::SseStream s) {
+    srv.executor("s").post([s]() mutable {
+      for (int i = 0; i < 3; ++i) {
+        s.send(axle::EventClass::Progress, "tick", "{\"i\":" + std::to_string(i) + "}");
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      }
+      s.send(axle::EventClass::Result, "done", "{}");
+      s.close();
+    });
+  });
+
+  srv.get("/rid", [](const axle::Request& req, axle::Response& res) {
+    res.json({{"rid", req.ctx.rid()}});
+  });
+
+  // Data-plane artifact: a file served via Response::file (Range/206 capable).
+  namespace fs = std::filesystem;
+  const std::string payload = "0123456789ABCDEFGHIJ";  // 20 bytes
+  auto src = fs::temp_directory_path() / "axle_client_src.bin";
+  { std::ofstream f(src, std::ios::binary); f << payload; }
+  srv.get("/dl", [&](const axle::Request&, axle::Response& res) {
+    res.file(src.string(), "text/plain");
+  });
+
+  std::thread t([&] { srv.run(); });
+  for (int i = 0; i < 300 && !srv.is_running(); ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  ck(srv.is_running(), "server running");
+
+  axle::Client cli("127.0.0.1", test_port(0));
+  auto g = cli.get("/state");
+  ck(g.status == 200, "client get 200");
+  ck(g.body.find("ok") != std::string::npos, "client get body");
+  auto p = cli.post("/echo", "{\"x\":1}");
+  ck(p.status == 200, "client post 200");
+  ck(p.body.find("got") != std::string::npos, "client post body");
+  cli.set_idempotency_key("abc-123");
+  auto g2 = cli.get("/state", 2);
+  ck(g2.status == 200, "client idempotency+retry get");
+  auto g404 = cli.get("/nope");
+  ck(g404.status == 404, "client 404 not retried");
+
+  std::atomic<int> events{0};
+  std::atomic<bool> got_done{false};
+  axle::EventSource es("127.0.0.1", test_port(0), "/stream");
+  es.on_event([&](const std::string& ev, const std::string&, const std::string&) {
+    events.fetch_add(1);
+    if (ev == "done") got_done.store(true);
+  });
+  es.start();
+  for (int i = 0; i < 300 && !got_done.load(); ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  es.stop();
+  ck(events.load() >= 4, "eventsource received >=4 events");
+  ck(got_done.load(), "eventsource done event");
+
+  axle::Client cli2("127.0.0.1", test_port(0));
+  cli2.set_request_id("trace-123");
+  auto rr = cli2.get("/rid");
+  ck(rr.status == 200 && rr.body.find("trace-123") != std::string::npos,
+     "trace propagation X-Request-ID");
+  auto e404 = cli2.get("/nope");
+  ck(e404.status == 404 && e404.body.find("trace-123") != std::string::npos,
+     "error body carries request_id");
+
+  auto read_file = [](const fs::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  };
+
+  // get_stream: body delivered chunk by chunk, never fully buffered into Result.
+  {
+    std::string acc;
+    uint64_t seen_total = 0;
+    auto sr = cli.get_stream("/dl", [&](std::string_view c, uint64_t, uint64_t total) {
+      acc.append(c);
+      seen_total = total;
+      return true;
+    });
+    ck(sr.status == 200 && acc == payload, "get_stream delivers full body via Receiver");
+    ck(sr.bytes == payload.size(), "get_stream counts received bytes");
+    ck(sr.body.empty(), "get_stream leaves Result.body empty");
+    ck(seen_total == payload.size(), "get_stream reports total size from Content-Length");
+  }
+  // download: whole file written to disk.
+  {
+    auto dest = fs::temp_directory_path() / "axle_client_out.bin";
+    fs::remove(dest);
+    auto dr = cli.download("/dl", dest.string());
+    ck(dr.status == 200, "download -> 200");
+    ck(read_file(dest) == payload, "download wrote the full file");
+    fs::remove(dest);
+  }
+  // resumable download: a partial file + opts.resume sends Range and appends the
+  // 206 remainder, completing the file without re-fetching the head.
+  {
+    auto dest = fs::temp_directory_path() / "axle_client_resume.bin";
+    { std::ofstream f(dest, std::ios::binary); f << payload.substr(0, 8); }  // "01234567"
+    axle::CallOpts opts;
+    opts.resume = true;
+    auto rr = cli.download("/dl", dest.string(), opts);
+    ck(rr.status == 206, "resume -> 206 partial content");
+    ck(read_file(dest) == payload, "resume completed the file");
+    ck(rr.bytes == payload.size() - 8, "resume transferred only the missing tail");
+    fs::remove(dest);
+  }
+  // latency metric: Result.elapsed_ms is populated and the callback fires per call.
+  {
+    ck(g.elapsed_ms > 0.0, "unary Result reports elapsed_ms");
+    std::atomic<int> fired{0};
+    axle::Client cli3("127.0.0.1", test_port(0));
+    cli3.set_metrics_callback([&](const axle::Client::Metric& m) {
+      if (m.method == "GET" && m.status == 200 && m.elapsed_ms > 0.0 && m.ok) fired.fetch_add(1);
+    });
+    cli3.get("/state");
+    ck(fired.load() == 1, "metrics callback fired once with latency");
+  }
+
+  fs::remove(src);
+  srv.stop();
+  t.join();
+  std::printf("test_client: %s (events=%d)\n", fail ? "FAIL" : "OK", events.load());
+  return fail ? 1 : 0;
+}
