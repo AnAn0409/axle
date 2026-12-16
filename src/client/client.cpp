@@ -3,6 +3,7 @@
 #include <curl/curl.h>
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -32,10 +33,62 @@ size_t write_to_string(char* p, size_t s, size_t n, void* ud) {
   return s * n;
 }
 
+std::string trim_ascii(const std::string& s) {
+  size_t b = s.find_first_not_of(" \t");
+  if (b == std::string::npos) return "";
+  return s.substr(b, s.find_last_not_of(" \t") - b + 1);
+}
+bool ieq_ascii(const std::string& a, const char* b) {
+  size_t i = 0;
+  for (; i < a.size() && b[i]; ++i)
+    if (std::tolower(static_cast<unsigned char>(a[i])) !=
+        std::tolower(static_cast<unsigned char>(b[i])))
+      return false;
+  return i == a.size() && !b[i];
+}
+
+// Header callback: collect response headers into a case-insensitive map. A new
+// status line clears the map, so after redirects / 100-continue it ends up
+// holding the FINAL response's headers. It also parses Content-Range, which lets
+// a resumed download verify the server honored the requested byte offset and
+// learn the full entity size (a 206's Content-Length is only the partial size).
+struct HeaderCtx {
+  Headers* out;
+  bool resume = false;
+  long long want_offset = 0;
+  bool range_mismatch = false;  // 206 did not start at want_offset
+  long long full_size = -1;     // entity total from Content-Range, -1 if unknown
+};
+size_t header_collect(char* buffer, size_t size, size_t nitems, void* ud) {
+  size_t n = size * nitems;
+  auto* ctx = static_cast<HeaderCtx*>(ud);
+  std::string line(buffer, n);
+  while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+  if (line.compare(0, 5, "HTTP/") == 0) {  // status line begins a fresh block
+    ctx->out->clear();
+    ctx->range_mismatch = false;
+    return n;
+  }
+  auto colon = line.find(':');
+  if (colon == std::string::npos) return n;  // blank or malformed: ignore
+  std::string key = trim_ascii(line.substr(0, colon));
+  std::string val = trim_ascii(line.substr(colon + 1));
+  (*ctx->out)[key] = val;
+  if (ieq_ascii(key, "content-range")) {
+    long long start = -1, end = -1, total = -1;
+    int got = std::sscanf(val.c_str(), "bytes %lld-%lld/%lld", &start, &end, &total);
+    if (got >= 1 && ctx->resume && start >= 0 && start != ctx->want_offset)
+      ctx->range_mismatch = true;  // server shifted/ignored our offset
+    if (got >= 3 && total >= 0) ctx->full_size = total;
+  }
+  return n;
+}
+
 // Streaming: forward each chunk to a Receiver; return 0 to abort on false.
 struct StreamCtx {
   CURL* h;
   const Receiver* recv;
+  HeaderCtx* hc;
   uint64_t received = 0;
   uint64_t total = 0;
   bool have_total = false;
@@ -43,10 +96,13 @@ struct StreamCtx {
 size_t write_to_receiver(char* p, size_t s, size_t n, void* ud) {
   auto* c = static_cast<StreamCtx*>(ud);
   size_t bytes = s * n;
-  if (!c->have_total) {  // Content-Length is known once headers have arrived
-    curl_off_t clen = 0;
-    curl_easy_getinfo(c->h, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &clen);
-    c->total = clen > 0 ? static_cast<uint64_t>(clen) : 0;
+  if (!c->have_total) {  // headers have arrived by the first body byte
+    if (c->hc->full_size >= 0) c->total = static_cast<uint64_t>(c->hc->full_size);
+    else {
+      curl_off_t clen = 0;
+      curl_easy_getinfo(c->h, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &clen);
+      c->total = clen > 0 ? static_cast<uint64_t>(clen) : 0;
+    }
     c->have_total = true;
   }
   if (!(*c->recv)(std::string_view(p, bytes), c->received, c->total)) return 0;  // abort
@@ -59,11 +115,13 @@ struct FileCtx {
   CURL* h;
   std::string dest;
   bool resume = false;
+  HeaderCtx* hc = nullptr;
   FILE* fp = nullptr;
   uint64_t written = 0;
 };
 size_t write_to_file(char* p, size_t s, size_t n, void* ud) {
   auto* c = static_cast<FileCtx*>(ud);
+  if (c->hc->range_mismatch) return 0;  // bad 206 offset: refuse, caller retries full
   size_t bytes = s * n;
   if (!c->fp) {
     long code = 0;
@@ -160,6 +218,9 @@ struct Client::Impl {
       }
       curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, &write_to_string);
       curl_easy_setopt(h, CURLOPT_WRITEDATA, &acc);
+      HeaderCtx hc{&last.headers, false, 0, false, -1};
+      curl_easy_setopt(h, CURLOPT_HEADERFUNCTION, &header_collect);
+      curl_easy_setopt(h, CURLOPT_HEADERDATA, &hc);
       apply_common(h, hdrs, {});
 
       CURLcode rc = curl_easy_perform(h);
@@ -211,12 +272,15 @@ Client::Result Client::get_stream(const std::string& path, Receiver recv, const 
   Result r;
   CURL* h = curl_easy_init();
   if (!h) { r.error = "curl_easy_init failed"; impl_->report("GET", path, r); return r; }
-  StreamCtx sc{h, &recv, 0, 0, false};
+  HeaderCtx hc{&r.headers, false, 0, false, -1};
+  StreamCtx sc{h, &recv, &hc, 0, 0, false};
   curl_slist* hdrs = impl_->base_headers(nullptr);
   curl_easy_setopt(h, CURLOPT_URL, impl_->url(path).c_str());
   curl_easy_setopt(h, CURLOPT_HTTPGET, 1L);
   curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, &write_to_receiver);
   curl_easy_setopt(h, CURLOPT_WRITEDATA, &sc);
+  curl_easy_setopt(h, CURLOPT_HEADERFUNCTION, &header_collect);
+  curl_easy_setopt(h, CURLOPT_HEADERDATA, &hc);
   impl_->apply_common(h, hdrs, opts);
 
   CURLcode rc = curl_easy_perform(h);
@@ -238,36 +302,55 @@ Client::Result Client::get_stream(const std::string& path, Receiver recv, const 
 Client::Result Client::download(const std::string& path, const std::string& dest_path,
                                 const CallOpts& opts) {
   Result r;
-  CURL* h = curl_easy_init();
-  if (!h) { r.error = "curl_easy_init failed"; impl_->report("GET", path, r); return r; }
-  curl_off_t offset = 0;
-  if (opts.resume) {
-    std::error_code ec;
-    auto sz = std::filesystem::file_size(dest_path, ec);
-    if (!ec) offset = static_cast<curl_off_t>(sz);
-  }
-  FileCtx fc{h, dest_path, opts.resume && offset > 0, nullptr, 0};
-  curl_slist* hdrs = impl_->base_headers(nullptr);
-  curl_easy_setopt(h, CURLOPT_URL, impl_->url(path).c_str());
-  curl_easy_setopt(h, CURLOPT_HTTPGET, 1L);
-  if (offset > 0) curl_easy_setopt(h, CURLOPT_RESUME_FROM_LARGE, offset);
-  curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, &write_to_file);
-  curl_easy_setopt(h, CURLOPT_WRITEDATA, &fc);
-  impl_->apply_common(h, hdrs, opts);
+  bool allow_resume = opts.resume;
+  // At most two passes: the resume attempt, then — only if the server answered
+  // with a 206 whose Content-Range start does not match our offset — a clean
+  // full re-download (a mis-aligned splice would silently corrupt the file).
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    CURL* h = curl_easy_init();
+    if (!h) { r.error = "curl_easy_init failed"; break; }
+    curl_off_t offset = 0;
+    if (allow_resume) {
+      std::error_code ec;
+      auto sz = std::filesystem::file_size(dest_path, ec);
+      if (!ec) offset = static_cast<curl_off_t>(sz);
+    }
+    bool resuming = allow_resume && offset > 0;
+    r = Result();
+    HeaderCtx hc{&r.headers, resuming, static_cast<long long>(offset), false, -1};
+    FileCtx fc{h, dest_path, resuming, &hc, nullptr, 0};
+    curl_slist* hdrs = impl_->base_headers(nullptr);
+    curl_easy_setopt(h, CURLOPT_URL, impl_->url(path).c_str());
+    curl_easy_setopt(h, CURLOPT_HTTPGET, 1L);
+    if (offset > 0) curl_easy_setopt(h, CURLOPT_RESUME_FROM_LARGE, offset);
+    curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, &write_to_file);
+    curl_easy_setopt(h, CURLOPT_WRITEDATA, &fc);
+    curl_easy_setopt(h, CURLOPT_HEADERFUNCTION, &header_collect);
+    curl_easy_setopt(h, CURLOPT_HEADERDATA, &hc);
+    impl_->apply_common(h, hdrs, opts);
 
-  CURLcode rc = curl_easy_perform(h);
-  long code = 0;
-  curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE, &code);
-  curl_off_t us = 0;
-  curl_easy_getinfo(h, CURLINFO_TOTAL_TIME_T, &us);
-  if (fc.fp) std::fclose(fc.fp);
-  r.status = static_cast<int>(code);
-  r.elapsed_ms = static_cast<double>(us) / 1000.0;
-  r.bytes = fc.written;
-  if (!fc.fp) r.error = "cannot open destination file";
-  else if (rc != CURLE_OK && code == 0) r.error = curl_easy_strerror(rc);
-  curl_slist_free_all(hdrs);
-  curl_easy_cleanup(h);
+    CURLcode rc = curl_easy_perform(h);
+    long code = 0;
+    curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE, &code);
+    curl_off_t us = 0;
+    curl_easy_getinfo(h, CURLINFO_TOTAL_TIME_T, &us);
+    if (fc.fp) std::fclose(fc.fp);
+    curl_slist_free_all(hdrs);
+    curl_easy_cleanup(h);
+
+    if (hc.range_mismatch) {
+      std::error_code ec;
+      std::filesystem::remove(dest_path, ec);  // discard the unusable partial
+      allow_resume = false;                    // next pass fetches the whole file
+      continue;
+    }
+    r.status = static_cast<int>(code);
+    r.elapsed_ms = static_cast<double>(us) / 1000.0;
+    r.bytes = fc.written;
+    if (!fc.fp && code != 0) r.error = "cannot open destination file";
+    else if (rc != CURLE_OK && code == 0) r.error = curl_easy_strerror(rc);
+    break;
+  }
   impl_->report("GET", path, r);
   return r;
 }

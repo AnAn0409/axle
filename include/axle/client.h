@@ -4,14 +4,28 @@
 // EventSource (SSE) with auto-reconnect + Last-Event-ID. pimpl hides libcurl so
 // no curl type leaks into the public header. No discovery/LB (static topology).
 #pragma once
+#include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace axle {
+
+// HTTP field names are case-insensitive (RFC 9110), so response headers live in
+// a case-insensitive map: r.headers["content-range"] finds "Content-Range".
+struct HeaderLess {
+  bool operator()(const std::string& a, const std::string& b) const {
+    return std::lexicographical_compare(
+        a.begin(), a.end(), b.begin(), b.end(),
+        [](unsigned char x, unsigned char y) { return std::tolower(x) < std::tolower(y); });
+  }
+};
+using Headers = std::map<std::string, std::string, HeaderLess>;
 
 // Streaming sink: invoked with each chunk as it arrives (constant memory, the
 // body is never fully buffered). Return false to abort the transfer. `received`
@@ -35,6 +49,7 @@ class Client {
     double elapsed_ms = 0;  // total request latency (connect + transfer)
     uint64_t bytes = 0;     // body bytes received
     std::string error;      // transport error text when status == 0
+    Headers headers;        // response headers (case-insensitive); empty if no response
     bool ok() const { return status >= 200 && status < 300; }
   };
 

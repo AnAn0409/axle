@@ -127,7 +127,18 @@ int main() {
     ck(rr.status == 206, "resume -> 206 partial content");
     ck(read_file(dest) == payload, "resume completed the file");
     ck(rr.bytes == payload.size() - 8, "resume transferred only the missing tail");
+    // Content-Range is visible (case-insensitive) so a caller can confirm the span.
+    auto cr = rr.headers.find("content-range");
+    ck(cr != rr.headers.end() && cr->second == "bytes 8-19/20",
+       "resume exposes Content-Range bytes 8-19/20");
     fs::remove(dest);
+  }
+  // response headers are exposed on every Result, looked up case-insensitively
+  {
+    ck(g.headers.count("content-type") == 1, "Result.headers has Content-Type");
+    auto it = g.headers.find("CONTENT-TYPE");
+    ck(it != g.headers.end() && it->second.find("application/json") != std::string::npos,
+       "header lookup is case-insensitive, value intact");
   }
   // latency metric: Result.elapsed_ms is populated and the callback fires per call.
   {
