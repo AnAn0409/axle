@@ -16,9 +16,11 @@
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
+#include <sstream>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -90,6 +92,30 @@ std::shared_ptr<ILogSink> make_log_sink(const Config& c) {
   if (c.log_sink == "null") return make_null_sink();
   if (c.log_sink == "file") return make_file_sink(c.log_path, c.log_rotate_mb, c.log_keep);
   return make_stdout_sink();
+}
+
+// Stamp a strong ETag (mtime + size) on a file response so a client can guard a
+// resumed download with If-Range. When the validator the client presents no
+// longer matches — the file changed underneath it — force a full 200 instead of
+// a 206, so the client restarts cleanly rather than splicing new bytes onto a
+// stale partial. The ETag is opaque (no HTTP-date needed); it only has to change
+// when the file does.
+void stamp_file_validators(const httplib::Request& hr, httplib::Response& hs,
+                           const std::string& path) {
+  std::error_code ec;
+  auto ftime = std::filesystem::last_write_time(path, ec);
+  if (ec) return;  // missing/unreadable: set_file_content will 404
+  auto sz = std::filesystem::file_size(path, ec);
+  if (ec) return;
+  std::ostringstream os;
+  // file_time_type::rep is __int128 on some stdlibs (Windows file clock), which
+  // ostream cannot format; the ETag is opaque, so 64 bits of mtime is plenty.
+  os << '"' << std::hex << static_cast<long long>(ftime.time_since_epoch().count())
+     << '-' << static_cast<unsigned long long>(sz) << '"';
+  const std::string etag = os.str();
+  hs.set_header("ETag", etag);
+  std::string ifr = hr.get_header_value("If-Range");  // header lookup is case-insensitive
+  if (!ifr.empty() && ifr != etag) hs.status = 200;   // stale validator -> whole file
 }
 }  // namespace
 
@@ -316,6 +342,7 @@ struct Server::Impl {
         for (const auto& kv : r.headers()) hs.set_header(kv.first, kv.second);
         if (r.is_file()) {
           // Data-plane download via async result: engine picks 200/206/404/416.
+          stamp_file_validators(hr, hs, r.file_path());  // ETag + If-Range guard
           hs.set_file_content(r.file_path(), r.content_type());
         } else {
           hs.status = r.status_code() == 0 ? 499 : r.status_code();
@@ -412,6 +439,7 @@ struct Server::Impl {
       // Data-plane download: leave status unset so the engine picks 200 (full)
       // / 206 (Range) / 404 (missing) / 416 (bad range) and streams the mmap'd
       // file in chunks. set_file_content clears any body + Content-Type header.
+      stamp_file_validators(hr, hs, res.file_path());  // ETag + If-Range guard
       hs.set_file_content(res.file_path(), res.content_type());
     } else {
       hs.status = res.status_code();

@@ -39,6 +39,10 @@ struct CallOpts {
   int timeout_ms = 0;                // 0 => client default
   std::vector<std::string> headers;  // extra request headers, each "Name: Value"
   bool resume = false;               // download(): continue a partial file via Range/206
+  // download() with resume: send If-Range holding a validator (ETag) the caller
+  // saved from an earlier Result.headers. If the file changed since, the server
+  // replies 200 (whole file) instead of a 206 that would splice onto stale bytes.
+  std::string if_range;
 };
 
 class Client {

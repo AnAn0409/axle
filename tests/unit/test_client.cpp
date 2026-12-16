@@ -133,6 +133,30 @@ int main() {
        "resume exposes Content-Range bytes 8-19/20");
     fs::remove(dest);
   }
+  // If-Range guards a resume against the file changing underneath it: a matching
+  // ETag resumes (206); a stale one makes the server send the whole file (200),
+  // which the client writes fresh rather than splicing onto the old partial.
+  {
+    auto dest = fs::temp_directory_path() / "axle_client_ifr.bin";
+    fs::remove(dest);
+    auto full = cli.download("/dl", dest.string());  // capture the server's ETag
+    auto etag = full.headers.find("etag");
+    ck(etag != full.headers.end() && etag->second.size() > 2 && etag->second.front() == '"',
+       "file response carries a quoted ETag");
+    { std::ofstream f(dest, std::ios::binary | std::ios::trunc); f << payload.substr(0, 8); }
+    axle::CallOpts match;
+    match.resume = true;
+    match.if_range = etag->second;
+    auto rok = cli.download("/dl", dest.string(), match);
+    ck(rok.status == 206 && read_file(dest) == payload, "If-Range match -> 206 resume completes");
+    { std::ofstream f(dest, std::ios::binary | std::ios::trunc); f << payload.substr(0, 8); }
+    axle::CallOpts stale;
+    stale.resume = true;
+    stale.if_range = "\"deadbeef-0\"";  // does not match the current file
+    auto rbad = cli.download("/dl", dest.string(), stale);
+    ck(rbad.status == 200 && read_file(dest) == payload, "If-Range stale -> 200 full restart");
+    fs::remove(dest);
+  }
   // response headers are exposed on every Result, looked up case-insensitively
   {
     ck(g.headers.count("content-type") == 1, "Result.headers has Content-Type");

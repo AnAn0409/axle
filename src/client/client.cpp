@@ -320,9 +320,17 @@ Client::Result Client::download(const std::string& path, const std::string& dest
     HeaderCtx hc{&r.headers, resuming, static_cast<long long>(offset), false, -1};
     FileCtx fc{h, dest_path, resuming, &hc, nullptr, 0};
     curl_slist* hdrs = impl_->base_headers(nullptr);
+    if (resuming) {
+      // Send Range as a plain header, not CURLOPT_RESUME_FROM: curl answers a
+      // 200 to RESUME_FROM with CURLE_RANGE_ERROR, but a stale If-Range
+      // deliberately yields a 200 full body we want to accept and restart from
+      // (write_to_file truncates on a 200, appends on a 206).
+      hdrs = curl_slist_append(hdrs, ("Range: bytes=" + std::to_string(offset) + "-").c_str());
+      if (!opts.if_range.empty())
+        hdrs = curl_slist_append(hdrs, ("If-Range: " + opts.if_range).c_str());
+    }
     curl_easy_setopt(h, CURLOPT_URL, impl_->url(path).c_str());
     curl_easy_setopt(h, CURLOPT_HTTPGET, 1L);
-    if (offset > 0) curl_easy_setopt(h, CURLOPT_RESUME_FROM_LARGE, offset);
     curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, &write_to_file);
     curl_easy_setopt(h, CURLOPT_WRITEDATA, &fc);
     curl_easy_setopt(h, CURLOPT_HEADERFUNCTION, &header_collect);
@@ -338,10 +346,13 @@ Client::Result Client::download(const std::string& path, const std::string& dest
     curl_slist_free_all(hdrs);
     curl_easy_cleanup(h);
 
-    if (hc.range_mismatch) {
+    if (hc.range_mismatch || (resuming && code == 416)) {
+      // The partial no longer lines up with the file: a 206 that started at the
+      // wrong offset, or a 416 because the file shrank. Discard it and re-fetch
+      // the whole file rather than risk a corrupt splice.
       std::error_code ec;
-      std::filesystem::remove(dest_path, ec);  // discard the unusable partial
-      allow_resume = false;                    // next pass fetches the whole file
+      std::filesystem::remove(dest_path, ec);
+      allow_resume = false;  // next pass fetches the whole file
       continue;
     }
     r.status = static_cast<int>(code);
