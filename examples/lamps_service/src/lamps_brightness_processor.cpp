@@ -6,12 +6,12 @@
 void LampsBrightnessProcessor::post(const axle::Request& req, axle::Response& res) {
   auto in = req.json_as<BrightnessReq>();
   BrightnessRsp out;
-  std::lock_guard<std::mutex> lk(ctx_->mu);
+  std::lock_guard<std::mutex> lk(store_->mu);
   for (int id : in.ids) {
     LampReading r;
     r.id = id;
-    auto it = ctx_->lamps.find(id);
-    if (it != ctx_->lamps.end()) {
+    auto it = store_->lamps.find(id);
+    if (it != store_->lamps.end()) {
       it->second.brightness = std::clamp(static_cast<int>(it->second.brightness + in.delta), 0, 100);
       r.lum = it->second.brightness;
       r.ok = true;

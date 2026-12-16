@@ -6,9 +6,9 @@
 
 void LampsIdProcessor::get(const axle::Request& req, axle::Response& res) {
   int id = std::atoi(std::string(req.param("id")).c_str());
-  std::lock_guard<std::mutex> lk(ctx_->mu);
-  auto it = ctx_->lamps.find(id);
-  if (it == ctx_->lamps.end()) {
+  std::lock_guard<std::mutex> lk(store_->mu);
+  auto it = store_->lamps.find(id);
+  if (it == store_->lamps.end()) {
     res.error(axle::Status(axle::Code::kNotFound, "lamp not found"));
     return;
   }

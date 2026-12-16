@@ -33,7 +33,7 @@ cd mysvc
 # 2. 改 mysvc.openapi.yaml：path、x-axle-kind（sync|sse|async）、schema
 # 3. 生成（gen 文件刷新；你的骨架/extend 永不被覆盖）
 python3 ../tools/axle_gen.py mysvc.openapi.yaml --name mysvc --out . --init
-# 4. 填 src/*_processor.cpp 方法体 + include/mysvc_context.h 状态（线程安全；值捕获 shared_ptr）
+# 4. 填 src/*_processor.cpp 方法体 + include/mysvc_store.h 状态（线程安全；值捕获 shared_ptr）
 # 5. 构建运行（axle_DIR 指向 SDK 安装；宿主用框架构建或 <sdk>/bin）
 cmake -S . -B build -G Ninja -Daxle_DIR=<sdk>/lib/cmake/axle && cmake --build build
 echo '{"plugins":["./build/mysvc_plugin.so"],"transports":[{"bind":"127.0.0.1","port":18080}]}' > axle.json

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Shared context for lamps (first-gen by axle-gen). USER-OWNED: fill shared state.
+// Shared store for lamps (first-gen by axle-gen). USER-OWNED: fill shared state.
 // Injected into every processor. THREAD SAFETY: sync handlers run concurrently ->
 // guard mutable state with the mutex.
 #pragma once
@@ -15,14 +15,14 @@ struct Lamp {
   int brightness = 50;  // 0..100
 };
 
-struct LampsContext {
+struct LampsStore {
   std::mutex mu;                 // guards lamps
   std::map<int, Lamp> lamps;     // id -> state
   // Data plane: directory of log artifacts offered for (resumable) download.
   // The control plane above stays small-concurrency JSON; bulk transfer is
   // served from here via Response::file() -> Range/206.
   std::filesystem::path log_dir;
-  LampsContext() {
+  LampsStore() {
     for (int id : {1, 2, 3}) lamps[id] = Lamp{};
     // Seed a sample log so the download endpoint has a real artifact to serve.
     log_dir = std::filesystem::temp_directory_path() / "axle_lamps_logs";

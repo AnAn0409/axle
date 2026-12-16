@@ -38,7 +38,7 @@ cd mysvc
 # 2. edit mysvc.openapi.yaml: paths, x-axle-kind (sync|sse|async), schemas
 # 3. generate (gen files refresh; your skeleton/extend are never overwritten)
 python3 ../tools/axle_gen.py mysvc.openapi.yaml --name mysvc --out . --init
-# 4. fill src/*_processor.cpp bodies + include/mysvc_context.h state (thread-safe; value-capture shared_ptr)
+# 4. fill src/*_processor.cpp bodies + include/mysvc_store.h state (thread-safe; value-capture shared_ptr)
 # 5. build + run (axle_DIR points at the SDK install; host = framework build or <sdk>/bin)
 cmake -S . -B build -G Ninja -Daxle_DIR=<sdk>/lib/cmake/axle && cmake --build build
 echo '{"plugins":["./build/mysvc_plugin.so"],"transports":[{"bind":"127.0.0.1","port":18080}]}' > axle.json

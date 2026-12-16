@@ -2,7 +2,7 @@
 
 A vehicle lamp service built the generator-first way from a **YAML** OpenAPI interface definition —
 a **control plane** (the command processors below) plus a **data-plane** download endpoint added in the
-extend hook. One processor per command, headers in `include/`, sources in `src/`, shared `LampsContext`
+extend hook. One processor per command, headers in `include/`, sources in `src/`, shared `LampsStore`
 (constructor-injected). Demonstrates **sync**, **async** (selfTest, 20s deadline), and **sse**
 (events) handlers, with `x-axle-in` / `x-axle-out` DTO binding.
 
@@ -21,10 +21,10 @@ extend hook. One processor per command, headers in `include/`, sources in `src/`
 ## Layout
 
 - `lamps.openapi.yaml` — the interface definition (command list + schemas).
-- `include/` — `lamps_context.h` (shared state), `<command>_processor.h`, `lamps_dto.gen.h`,
+- `include/` — `lamps_store.h` (shared state), `<command>_processor.h`, `lamps_dto.gen.h`,
   `lamps_routes.gen.h` (generated).
 - `src/` — `<command>_processor.cpp` (filled bodies), `lamps_routes.gen.cpp` (generated wiring),
-  `lamps_extend.cpp` (escape-hatch hook, gets `ctx`).
+  `lamps_extend.cpp` (escape-hatch hook, gets `store`).
 - `plugin_entry.cpp` — calls `register_lamps_routes_gen`.
 
 ## Workflow
@@ -32,7 +32,7 @@ extend hook. One processor per command, headers in `include/`, sources in `src/`
 ```sh
 # edit the interface definition (add a command = add a path), then regenerate (YAML needs PyYAML):
 python3 ../../tools/axle_gen.py lamps.openapi.yaml --name lamps --out . --init
-# fill src/*_processor.cpp bodies + include/lamps_context.h state
+# fill src/*_processor.cpp bodies + include/lamps_store.h state
 # build at the REPO ROOT (the root CMake includes this example; host + plugin land in <repo>/build):
 cd ../.. && cmake -S . -B build -G Ninja && cmake --build build
 ```
@@ -72,9 +72,9 @@ curl -s -XPOST -H 'Content-Type: application/json' localhost:18080/lamps/open -d
 - async selfTest: accept → `exec.post(...)` → `done.Finish(...)`; engine enforces the deadline (504).
 - sse events: `s.send(StateChanged, ...)` from an executor thread; disconnect stops cooperatively.
 - YAML gotcha: quote keys like `"on"` (YAML parses bare on/off/yes/no as booleans).
-- Extend hook (`src/lamps_extend.cpp`, receives `ctx`): the only hand-written registration point.
+- Extend hook (`src/lamps_extend.cpp`, receives `store`): the only hand-written registration point.
   This demo adds a token-auth middleware (every route except `/health` and `/lamps/events` needs
   `Bearer lamp-secret`, reads included), a `/health` special endpoint that reads shared state from
-  `ctx`, and a data-plane download `GET /logs/{name}/content` — `res.file()` streams it with
+  `store`, and a data-plane download `GET /logs/{name}/content` — `res.file()` streams it with
   Range/206, guarded against path traversal (the name must be a plain `[A-Za-z0-9._-]` token, no
   `..`).

@@ -5,10 +5,10 @@
 void LampsQueryProcessor::post(const axle::Request& req, axle::Response& res) {
   auto in = req.json_as<LampIds>();
   LampList out;
-  std::lock_guard<std::mutex> lk(ctx_->mu);
+  std::lock_guard<std::mutex> lk(store_->mu);
   for (int id : in.ids) {
-    auto it = ctx_->lamps.find(id);
-    if (it == ctx_->lamps.end()) continue;
+    auto it = store_->lamps.find(id);
+    if (it == store_->lamps.end()) continue;
     LampState s;
     s.id = id;
     s.on = it->second.on;

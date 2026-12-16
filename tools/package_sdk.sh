@@ -49,7 +49,7 @@ You do NOT need to build the framework. Layout:
   cd mysvc
   # edit mysvc.openapi.yaml (paths, x-axle-kind, schemas), then generate:
   python3 ../tools/axle_gen.py mysvc.openapi.yaml --name mysvc --out . --init
-  # fill src/*_processor.cpp bodies + include/mysvc_context.h state (thread-safe)
+  # fill src/*_processor.cpp bodies + include/mysvc_store.h state (thread-safe)
   cmake -S . -B build -G Ninja -Daxle_DIR=<sdk>/lib/cmake/axle
   cmake --build build
   ../bin/axle_host --config axle.json   # host mode: fixed host loads mysvc_plugin.so
@@ -63,9 +63,9 @@ You do NOT need to build the framework. Layout:
 
 ## Interface definition codegen (axle-gen)
   # OpenAPI 3 interface definition -> one processor per command (include/ headers + src/ sources)
-  # + shared Context + DTOs + 501 skeleton.
+  # + shared Store + DTOs + 501 skeleton.
   python3 tools/axle_gen.py mysvc.openapi.yaml --name mysvc --out . --init
-  # fill src/*_processor.cpp bodies + include/mysvc_context.h state; gen files regenerate.
+  # fill src/*_processor.cpp bodies + include/mysvc_store.h state; gen files regenerate.
   python3 tools/axle_gen.py mysvc.openapi.yaml --name mysvc --out . --check        # CI gate
   python3 tools/axle_gen.py mysvc.openapi.yaml --name mysvc --out . --emit-missing
   # CMake: include(<sdk>/cmake/axle_gen.cmake); axle_generate(TARGET app CONTRACT ... OUT ... NAME mysvc)

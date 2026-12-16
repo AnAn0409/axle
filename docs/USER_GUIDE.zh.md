@@ -100,7 +100,7 @@ target_link_libraries(your_app PRIVATE axle)   # 公开头：include/axle
 bash tools/new_service.sh mysvc 18080 . && cd mysvc
 # 改 mysvc.openapi.yaml（path、x-axle-kind、schema），生成：
 python3 ../tools/axle_gen.py mysvc.openapi.yaml --name mysvc --out . --init
-# 填 src/*_processor.cpp 方法体 + include/mysvc_context.h 状态，构建运行：
+# 填 src/*_processor.cpp 方法体 + include/mysvc_store.h 状态，构建运行：
 cmake -S . -B build -G Ninja -Daxle_DIR=<sdk>/lib/cmake/axle && cmake --build build
 ../build/axle_host --config axle.json
 ```
@@ -287,7 +287,7 @@ Axle 是框架，不是应用脚手架：它提供传输、路由、有界执行
 
 sync handler 在有界线程池上**并发执行**（一个池服务所有路由）。框架**不会**替你串行化调用。因此：
 
-- handler 持有的业务类**必须线程安全**：可变状态加锁，或做成无状态。示例的 `LampsContext` 用
+- handler 持有的业务类**必须线程安全**：可变状态加锁，或做成无状态。示例的 `LampsStore` 用
   `std::mutex` 保护状态。
 - 不要假设"一次只处理一个请求"。带状态却不加锁的类就是数据竞争——账算在你的代码上，不是框架。
 
@@ -297,8 +297,8 @@ handler 可能比注册作用域活得更久（async 任务、从 executor 线�
 要**以 `shared_ptr` 值捕获**：
 
 ```cpp
-auto ctx = std::make_shared<LampsContext>();
-exec.post([ctx]{ /* handler 返回后，在 executor 线程上安全使用 ctx */ });
+auto store = std::make_shared<LampsStore>();
+exec.post([store]{ /* handler 返回后，在 executor 线程上安全使用 store */ });
 ```
 
 **禁止引用捕获**局部对象（`[&]`）进稍后由池或 executor 执行的任务——会悬空。`Executor`、
@@ -308,7 +308,7 @@ exec.post([ctx]{ /* handler 返回后，在 executor 线程上安全使用 ctx *
 
 约定（框架不强加 Controller/Service 分层）：
 
-- 每个命令（path）一个 processor 类，按 HTTP 方法各一个 handler；共享构造注入的 `<Name>Context` 状态。
+- 每个命令（path）一个 processor 类，按 HTTP 方法各一个 handler；共享构造注入的 `<Name>Store` 状态。
 - handler 保持**薄**：解析请求 → 调服务 → 写响应。
 - **生成的路由表**注册每个接口定义文件的操作。你唯一的手写注册点是 `extend(Server&)` 钩子（鉴权中间件/特殊端点）。
 
@@ -377,7 +377,7 @@ flowchart TD
 
 `tools/axle_gen.py` 从 **OpenAPI 3** 接口定义文件生成代码：**每个命令（path）一个 processor 类**，各自一个
 文件，类里按它支持的 HTTP 方法各一个 handler（`get` / `post` / `del` / `put` / `patch`）。所有
-processor 共享用户拥有的 `<Name>Context`（共享状态），构造注入。头文件放 `include/`，源文件放 `src/`。
+processor 共享用户拥有的 `<Name>Store`（共享状态），构造注入。头文件放 `include/`，源文件放 `src/`。
 你只填 handler 方法体 + context 状态 + `extend` 钩子——不手写路由注册。JSON 接口定义文件零依赖；YAML 需
 `pip install pyyaml`。生成器只写 `*.gen.*`——你的骨架、入口、CMake 永不被覆盖。
 
@@ -401,18 +401,18 @@ flowchart LR
 生成形态（命令 `/lamps/open`、`/lamps/close`、`/lamps/brightness`…）：
 
 ```cpp
-// include/lamps_context.h
-struct LampsContext { std::mutex mu; std::map<int, Lamp> lamps; };   // 你填
+// include/lamps_store.h
+struct LampsStore { std::mutex mu; std::map<int, Lamp> lamps; };   // 你填
 // include/lamps_open_processor.h（每命令一个文件）
 class LampsOpenProcessor {
  public:
-  explicit LampsOpenProcessor(std::shared_ptr<LampsContext> ctx) : ctx_(ctx) {}
+  explicit LampsOpenProcessor(std::shared_ptr<LampsStore> store) : store_(store) {}
   void post(const Request&, Response&);    // 在 src/lamps_open_processor.cpp 填方法体
  private:
-  std::shared_ptr<LampsContext> ctx_;
+  std::shared_ptr<LampsStore> store_;
 };
-// src/lamps_routes.gen.cpp：register_lamps_routes_gen(srv) 建一个 Context，注入各 processor，
-// 接线路由，再调你的 lamps_extend(srv, ctx)。
+// src/lamps_routes.gen.cpp：register_lamps_routes_gen(srv) 建一个 Store，注入各 processor，
+// 接线路由，再调你的 lamps_extend(srv, store)。
 ```
 
 ### 接口定义文件
@@ -444,7 +444,7 @@ class LampsOpenProcessor {
 ```sh
 # 1. 首次生成：include/ 头 + src/ 501 桩骨架（仅在不存在时写）
 python3 tools/axle_gen.py mysvc.openapi.yaml --name mysvc --out . --init
-# 2. 填 src/*_processor.cpp 方法体 + include/mysvc_context.h 状态（归你；gen 文件可重生成）
+# 2. 填 src/*_processor.cpp 方法体 + include/mysvc_store.h 状态（归你；gen 文件可重生成）
 # 3. 构建：GLOB src/*.cpp + include/（脚手架 CMake 已做；或用下方封装）
 # 4. CI 门禁：gen 文件相对接口定义文件过期、或重复路径模式 → 失败
 python3 tools/axle_gen.py mysvc.openapi.yaml --name mysvc --out . --check
@@ -463,7 +463,7 @@ axle_generate(TARGET my_svc CONTRACT mysvc.openapi.yaml OUT ${CMAKE_CURRENT_BINA
 
 | 文件 | 拥有者 | 重生成 |
 |---|---|---|
-| `include/<name>_context.h`、`include/*_processor.h`、`src/*_processor.cpp`、`src/<name>_extend.cpp`、入口、CMake | 你 | 否 |
+| `include/<name>_store.h`、`include/*_processor.h`、`src/*_processor.cpp`、`src/<name>_extend.cpp`、入口、CMake | 你 | 否 |
 | `include/<name>_routes.gen.h`、`include/<name>_dto.gen.h`、`src/<name>_routes.gen.cpp` | 生成器 | 是 |
 
 生成入口注册接口定义文件路由后，调你的 `extend` 钩子。漂移双重兜底：接口定义文件变更使 gen 表调用骨架缺失的方法

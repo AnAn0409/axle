@@ -6,7 +6,7 @@
 #   include(<sdk-or-repo>/cmake/axle_gen.cmake)
 #   axle_generate(TARGET my_svc CONTRACT light.openapi.json OUT ${CMAKE_CURRENT_BINARY_DIR}/gen NAME light)
 #
-# Requires the user-owned skeleton (include/<name>_context.h, include/*_processor.h,
+# Requires the user-owned skeleton (include/<name>_store.h, include/*_processor.h,
 # src/*_processor.cpp) to exist (first-gen via `axle_gen.py ... --init`); a missing handler
 # surfaces as a compile error in the gen table. Headers land in OUT/include, sources in OUT/src.
 function(axle_generate)

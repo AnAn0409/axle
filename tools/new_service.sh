@@ -140,7 +140,7 @@ sources in \`src/\`. Edit the interface definition, regenerate, fill handler bod
 
 \`\`\`sh
 python3 <axle>/tools/axle_gen.py $NAME.openapi.yaml --name $NAME --out . --init
-# fill src/*_processor.cpp bodies + include/${NAME}_context.h state (thread-safe)
+# fill src/*_processor.cpp bodies + include/${NAME}_store.h state (thread-safe)
 cmake -S . -B build -G Ninja -Daxle_DIR=<sdk>/lib/cmake/axle && cmake --build build
 ../axle_host --config axle.json
 \`\`\`

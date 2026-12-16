@@ -105,7 +105,7 @@ The generator-first flow (full walkthrough in the [README](../README.md)):
 bash tools/new_service.sh mysvc 18080 . && cd mysvc
 # edit mysvc.openapi.yaml (paths, x-axle-kind, schemas), then generate:
 python3 ../tools/axle_gen.py mysvc.openapi.yaml --name mysvc --out . --init
-# fill src/*_processor.cpp bodies + include/mysvc_context.h state, then build + run:
+# fill src/*_processor.cpp bodies + include/mysvc_store.h state, then build + run:
 cmake -S . -B build -G Ninja -Daxle_DIR=<sdk>/lib/cmake/axle && cmake --build build
 ../build/axle_host --config axle.json
 ```
@@ -303,7 +303,7 @@ Sync handlers execute **concurrently** on a bounded thread pool (one pool serves
 routes). The framework does NOT serialize calls for you. Therefore:
 
 - Any business class held by handlers **must be thread-safe**: guard mutable state with
-  a mutex, or make it stateless. `LampsContext` in the example guards its state with `std::mutex`.
+  a mutex, or make it stateless. `LampsStore` in the example guards its state with `std::mutex`.
 - Do not assume "one request at a time". A stateful class without locking is a data race —
   and the bug is in your code, not the framework.
 
@@ -313,8 +313,8 @@ A handler may outlive the registration scope (async tasks, SSE pushed from execu
 threads). Capture long-lived objects **by value as `shared_ptr`**:
 
 ```cpp
-auto ctx = std::make_shared<LampsContext>();
-exec.post([ctx]{ /* use ctx safely on an executor thread, after the handler returns */ });
+auto store = std::make_shared<LampsStore>();
+exec.post([store]{ /* use store safely on an executor thread, after the handler returns */ });
 ```
 
 **Never reference-capture** a local object (`[&]`) into a task the pool or an executor
@@ -326,7 +326,7 @@ them too.
 Convention (the framework imposes no Controller/Service split):
 
 - One processor class per command (path), with a handler per HTTP method; all share a
-  constructor-injected `<Name>Context` for shared state.
+  constructor-injected `<Name>Store` for shared state.
 - Handlers stay **thin**: parse request → call the service → write response.
 - The **generated route table** registers every interface definition operation. Your only hand-written
   registration point is the `extend(Server&)` hook (auth middleware / special endpoints).
@@ -400,7 +400,7 @@ code for embedding in an existing process, custom lifecycle, or multiple Servers
 
 `tools/axle_gen.py` generates code from an **OpenAPI 3** interface definition: **one processor class per command
 (path)**, in its own file, with a handler per HTTP method it supports (`get` / `post` / `del` / `put` /
-`patch`). All processors share a user-owned `<Name>Context` (shared state), constructor-injected.
+`patch`). All processors share a user-owned `<Name>Store` (shared state), constructor-injected.
 Headers go in `include/`, sources in `src/`. You fill handler bodies + context state + the `extend`
 hook — no hand-written route registration. JSON interface definitions need no dependencies; YAML needs
 `pip install pyyaml`. The generator only writes `*.gen.*` — your skeleton, entry, and CMake are never
@@ -427,18 +427,18 @@ by **compiler + CI**; the 501 stub is only a runtime fallback.
 Generated shape (commands `/lamps/open`, `/lamps/close`, `/lamps/brightness`, …):
 
 ```cpp
-// include/lamps_context.h
-struct LampsContext { std::mutex mu; std::map<int, Lamp> lamps; };   // you fill
+// include/lamps_store.h
+struct LampsStore { std::mutex mu; std::map<int, Lamp> lamps; };   // you fill
 // include/lamps_open_processor.h  (one file per command)
 class LampsOpenProcessor {
  public:
-  explicit LampsOpenProcessor(std::shared_ptr<LampsContext> ctx) : ctx_(ctx) {}
+  explicit LampsOpenProcessor(std::shared_ptr<LampsStore> store) : store_(store) {}
   void post(const Request&, Response&);    // fill the body in src/lamps_open_processor.cpp
  private:
-  std::shared_ptr<LampsContext> ctx_;
+  std::shared_ptr<LampsStore> store_;
 };
-// src/lamps_routes.gen.cpp: register_lamps_routes_gen(srv) makes one Context, injects it into each
-// processor, wires routes, then calls your lamps_extend(srv, ctx) hook.
+// src/lamps_routes.gen.cpp: register_lamps_routes_gen(srv) makes one Store, injects it into each
+// processor, wires routes, then calls your lamps_extend(srv, store) hook.
 ```
 
 ### Interface definition
@@ -471,7 +471,7 @@ OpenAPI fields (`info`, `operationId`, `responses`) are **optional and ignored**
 ```sh
 # 1. first generation: include/ headers + src/ 501-stub skeletons (written only if absent)
 python3 tools/axle_gen.py mysvc.openapi.yaml --name mysvc --out . --init
-# 2. fill src/*_processor.cpp bodies + include/mysvc_context.h state (yours; gen files regenerate)
+# 2. fill src/*_processor.cpp bodies + include/mysvc_store.h state (yours; gen files regenerate)
 # 3. build: GLOB src/*.cpp + include/ (the scaffold CMake does this; or the wrapper below)
 # 4. CI gate: fail if gen files are stale vs the interface definition, or on duplicate path patterns
 python3 tools/axle_gen.py mysvc.openapi.yaml --name mysvc --out . --check
@@ -490,7 +490,7 @@ axle_generate(TARGET my_svc CONTRACT mysvc.openapi.yaml OUT ${CMAKE_CURRENT_BINA
 
 | File | Owner | Regenerated |
 |---|---|---|
-| `include/<name>_context.h`, `include/*_processor.h`, `src/*_processor.cpp`, `src/<name>_extend.cpp`, entry, CMake | you | no |
+| `include/<name>_store.h`, `include/*_processor.h`, `src/*_processor.cpp`, `src/<name>_extend.cpp`, entry, CMake | you | no |
 | `include/<name>_routes.gen.h`, `include/<name>_dto.gen.h`, `src/<name>_routes.gen.cpp` | generator | yes |
 
 The generated entry registers the interface definition routes, then calls your `extend` hook. Drift is caught

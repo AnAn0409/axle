@@ -2,14 +2,14 @@
 // Processor for /lamps/{id} (first-gen by axle-gen). USER-OWNED: fill handler bodies.
 #pragma once
 #include "axle/axle.h"
-#include "lamps_context.h"
+#include "lamps_store.h"
 #include <memory>
 
 class LampsIdProcessor {
  public:
-  explicit LampsIdProcessor(std::shared_ptr<LampsContext> ctx) : ctx_(ctx) {}
+  explicit LampsIdProcessor(std::shared_ptr<LampsStore> store) : store_(store) {}
   void get(const axle::Request& req, axle::Response& res);
  private:
-  std::shared_ptr<LampsContext> ctx_;
+  std::shared_ptr<LampsStore> store_;
 };
 

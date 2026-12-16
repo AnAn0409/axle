@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// USER-OWNED extend hook for lamps. The generated entry calls lamps_extend(srv, ctx) after
+// USER-OWNED extend hook for lamps. The generated entry calls lamps_extend(srv, store) after
 // registering the contract routes. This is the only hand-written registration point: add
-// middleware (filters) and special endpoints not in the contract. ctx is the shared context.
+// middleware (filters) and special endpoints not in the contract. store holds the shared business state.
 #include "axle/axle.h"
-#include "lamps_context.h"
+#include "lamps_store.h"
 #include <cctype>
 
-void lamps_extend(axle::Server& srv, std::shared_ptr<LampsContext> ctx) {
+void lamps_extend(axle::Server& srv, std::shared_ptr<LampsStore> store) {
   // Middleware (filter): token auth on EVERY route except /health and the SSE stream
   // (/lamps/events) — reads and the /logs download are protected too. The EventSource client
   // cannot send custom headers, hence the SSE exemption.
@@ -17,11 +17,11 @@ void lamps_extend(axle::Server& srv, std::shared_ptr<LampsContext> ctx) {
     return axle::Status();                                       // pass
   });
 
-  // Special endpoint (not in the contract): /health reads shared state from ctx.
-  srv.get("/health", [ctx](const axle::Request&, axle::Response& res) {
-    std::lock_guard<std::mutex> lk(ctx->mu);
+  // Special endpoint (not in the contract): /health reads shared state from store.
+  srv.get("/health", [store](const axle::Request&, axle::Response& res) {
+    std::lock_guard<std::mutex> lk(store->mu);
     int on = 0;
-    for (const auto& [id, lamp] : ctx->lamps)
+    for (const auto& [id, lamp] : store->lamps)
       if (lamp.on) on++;
     res.json({{"ok", true}, {"lamps_on", on}});
   });
@@ -31,13 +31,13 @@ void lamps_extend(axle::Server& srv, std::shared_ptr<LampsContext> ctx) {
   // mmap's + chunks it; Range/206, 404 (missing) and 416 (bad range) are the
   // engine's job. The name is restricted to a safe token so a request cannot
   // escape log_dir via traversal ("..", "/", "\", ":"). Auth applies (not exempt).
-  srv.get("/logs/{name}/content", [ctx](const axle::Request& req, axle::Response& res) {
+  srv.get("/logs/{name}/content", [store](const axle::Request& req, axle::Response& res) {
     auto name = req.param("name");
     bool safe = !name.empty() && name.find("..") == std::string_view::npos;
     for (char c : name)
       if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '_' || c == '-'))
         safe = false;
     if (!safe) { res.error(axle::Status(axle::Code::kInvalidArgument)); return; }
-    res.file((ctx->log_dir / std::string(name)).string(), "text/plain");
+    res.file((store->log_dir / std::string(name)).string(), "text/plain");
   });
 }

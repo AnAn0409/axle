@@ -14,7 +14,7 @@ INC="-I include -I third_party/nlohmann-json/single_include"
 echo "== generate (--init) =="
 "$PY" tools/axle_gen.py "$CONTRACT" --name jobs --out "$WORK" --init
 grep -q "User owner" "$WORK/include/jobs_dto.gen.h" || { echo "FAIL: \$ref not resolved to User"; exit 1; }
-grep -q "struct JobsContext" "$WORK/include/jobs_context.h" || { echo "FAIL: missing shared context"; exit 1; }
+grep -q "struct JobsStore" "$WORK/include/jobs_store.h" || { echo "FAIL: missing shared store"; exit 1; }
 grep -q "class JobsProcessor" "$WORK/include/jobs_processor.h" || { echo "FAIL: missing processor"; exit 1; }
 echo "\$ref + context + per-command processor: OK"
 
@@ -95,9 +95,9 @@ if "$PY" tools/axle_gen.py "$WORK/badin.json" --name b --out "$WORK/bi" 2>/dev/n
   echo "FAIL: undeclared x-axle-in accepted"; exit 1; fi
 echo "collision + x-axle-in validation: OK"
 
-echo "== extend hook receives ctx =="
-grep -q "jobs_extend(srv, ctx)" "$WORK/src/jobs_routes.gen.cpp" || { echo "FAIL: extend not passed ctx"; exit 1; }
-echo "extend(srv, ctx): OK"
+echo "== extend hook receives store =="
+grep -q "jobs_extend(srv, store)" "$WORK/src/jobs_routes.gen.cpp" || { echo "FAIL: extend not passed store"; exit 1; }
+echo "extend(srv, store): OK"
 
 echo "== YAML contract (PyYAML) =="
 if "$PY" -c "import yaml" 2>/dev/null; then

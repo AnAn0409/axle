@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // lamps_service interface-definition demo tests: sync query/open/brightness, async selfTest (deadline),
-// SSE events. One processor per command, shared LampsContext. Routes from the gen table.
+// SSE events. One processor per command, shared LampsStore. Routes from the gen table.
 #include "axle/axle.h"
 #include "httplib.h"
 #include "lamps_routes.gen.h"
@@ -56,7 +56,7 @@ int main() {
   }
   ck(events.load() >= 1, "SSE /lamps/events received events");
 
-  // extend hook: /health special endpoint (exempt from auth, reads ctx).
+  // extend hook: /health special endpoint (exempt from auth, reads store).
   auto health = cli.Get("/health");
   ck(health && health->status == 200 && health->body.find("lamps_on") != std::string::npos,
      "GET /health (extend hook) -> lamps_on");
