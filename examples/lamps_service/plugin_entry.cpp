@@ -5,5 +5,5 @@
 #include "lamps_routes.gen.h"
 
 AXLE_PLUGIN {
-  register_lamps_routes_gen(srv);
+  register_lamps_routes_gen(srv, config);
 }

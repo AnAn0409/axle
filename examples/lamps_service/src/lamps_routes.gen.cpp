@@ -14,8 +14,8 @@
 // User-owned escape hatch (define in lamps_extend.cpp): auth / special endpoints.
 extern void lamps_extend(axle::Server& srv, std::shared_ptr<LampsStore> store);
 
-void register_lamps_routes_gen(axle::Server& srv) {
-  auto store = std::make_shared<LampsStore>();
+void register_lamps_routes_gen(axle::Server& srv, const nlohmann::json& config) {
+  auto store = std::make_shared<LampsStore>(config);
   auto exec = srv.executor("lamps");
   auto lampsIdProcessor = std::make_shared<LampsIdProcessor>(store);
   srv.route("GET", "/lamps/{id}",

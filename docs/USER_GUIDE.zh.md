@@ -265,9 +265,11 @@ es.start();   // SSE 解析 + 自动重连 + Last-Event-ID
 
 ### 插件交付
 
-脚手架的 `plugin_entry.cpp` 导出 `axle_register`，调用生成的路由表（再调你的 `extend` 钩子）。
-编成链接 `axle_shared` 的 MODULE，config `plugins` 列出 `.so`，`./axle_host --config axle.json` 运行。
-插件与宿主同一工具链/共享 libaxle（C++ ABI）；宿主不 dlclose。见 `examples/lamps_service`。
+脚手架的 `plugin_entry.cpp` 导出 `axle_register(srv, config)`，调用生成的路由表（再调你的 `extend`
+钩子）。编成链接 `axle_shared` 的 MODULE，config `plugins` 列出 `.so`，`./axle_host --config axle.json`
+运行。`plugins` 每项可为路径字符串或 `{"path", "config"}`；host 把这段不透明的 `config` json 原样交给
+`axle_register`，服务据此读自己的配置（如 `config.get<MyCfg>()` 存进 store），框架不解释它。插件与
+宿主同一工具链/共享 libaxle（C++ ABI）；宿主不 dlclose。见 `examples/lamps_service`。
 
 ### 日志
 
@@ -501,7 +503,7 @@ JSON，快速失败，**无热加载**（改 = 重启）。允许注释。最小
 | `admin.enabled` / `admin.bind` / `admin.port` / `admin.workers` | true / 127.0.0.1 / 18081 / 4 | 独立诊断口（healthz/metrics/threadz），豁免主池准入 |
 | `security.allow_cidr` | `[]`（全允许） | CIDR 允许列表 |
 | `rate_limit_per_sec` | `0`（禁用） | 全局限流 |
-| `plugins` | `[]` | 插件 .so 路径（插件模式） |
+| `plugins` | `[]` | 插件项（插件模式）：路径字符串，或 `{"path", "config"}`——`config` 是透传给插件的不透明 json |
 | `route_overrides` | `[]` | 逐路由只收紧 `{match:"METHOD /pat", timeout_ms}`；放宽启动拒绝 |
 | `lifecycle.shutdown.drain_timeout_ms` | `8000` | 有界排空预算 |
 | `lifecycle.stall_threshold_ms` | `5000` | watchdog 卡死阈值 |

@@ -6,6 +6,7 @@
 #include <thread>
 
 AXLE_PLUGIN {
+  (void)config;  // this fixture takes no business config
   srv.get("/state", [](const axle::Request&, axle::Response& res) {
     res.json({{"status", "ok"}});
   });

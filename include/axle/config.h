@@ -3,6 +3,7 @@
 // supervisor (systemd unit), NOT here.
 #pragma once
 #include <cstddef>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <vector>
 
@@ -34,6 +35,14 @@ struct TlsConfig {
   std::string client_ca;   // client CA path for mTLS (empty = no client-cert verify)
 };
 
+// One plugin entry. `config` is opaque business config the host passes verbatim
+// to the plugin's axle_register; the framework never interprets it. In axle.json
+// a plugin may be a bare path string (config defaults to {}) or {path, config}.
+struct PluginSpec {
+  std::string path;                                  // plugin .so/.dll path
+  nlohmann::json config = nlohmann::json::object();  // passed to the plugin as-is
+};
+
 struct Config {
   int schema_version = 1;
   std::vector<TransportConfig> transports;
@@ -49,7 +58,7 @@ struct Config {
   std::vector<std::string> allow_cidr;  // empty = allow all (network filter, not auth)
   int rate_limit_per_sec = 0;           // 0 = disabled
   std::string auth_hook;                // reserved; business auth via use()
-  std::vector<std::string> plugins;     // plugin .so paths (plugin mode)
+  std::vector<PluginSpec> plugins;      // plugin .so paths + per-plugin business config
   bool strict_plugins = true;           // host: any plugin load failure -> exit nonzero
                                         // (fail-fast under supervisor); false = lenient skip
   std::string log_sink = "stdout";      // stdout | file | null

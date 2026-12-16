@@ -38,6 +38,7 @@ void lamps_extend(axle::Server& srv, std::shared_ptr<LampsStore> store) {
       if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '_' || c == '-'))
         safe = false;
     if (!safe) { res.error(axle::Status(axle::Code::kInvalidArgument)); return; }
-    res.file((store->log_dir / std::string(name)).string(), "text/plain");
+    res.file((store->log_dir / std::string(name)).string(),
+             "text/plain; charset=" + store->cfg.charset);
   });
 }

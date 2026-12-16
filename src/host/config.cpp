@@ -78,7 +78,19 @@ Config Config::load(const std::string& path) {
     c.tls.client_ca = j["tls"].value("client_ca", "");
   }
   if (j.contains("plugins"))
-    for (const auto& p : j["plugins"]) c.plugins.push_back(p.get<std::string>());
+    for (const auto& p : j["plugins"]) {
+      if (p.is_string()) {
+        c.plugins.push_back(PluginSpec{p.get<std::string>(), nlohmann::json::object()});
+      } else if (p.is_object() && p.contains("path") && p["path"].is_string()) {
+        PluginSpec ps;
+        ps.path = p["path"].get<std::string>();
+        if (p.contains("config")) ps.config = p["config"];
+        c.plugins.push_back(std::move(ps));
+      } else {
+        throw std::runtime_error(
+            R"(plugins[] entry must be a path string or {"path":..., "config":{...}})");
+      }
+    }
   c.strict_plugins = j.value("strict_plugins", c.strict_plugins);
   if (j.contains("route_overrides"))
     for (const auto& o : j["route_overrides"]) {

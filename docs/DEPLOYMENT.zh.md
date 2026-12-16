@@ -59,7 +59,8 @@ cmake --build build
   "rate_limit_per_sec": 100,
   "lifecycle": { "stall_threshold_ms": 5000, "shutdown": { "drain_timeout_ms": 8000 } },
   "slow_request_ms": 3000,
-  "plugins": ["/opt/myapp/lib/my_plugin.so"]   // 仅插件模式
+  // 插件模式：每项为路径字符串，或 {path, config}——config 是原样交给插件 axle_register 的不透明 json
+  "plugins": [{ "path": "/opt/myapp/lib/my_plugin.so", "config": { "log_path": "/var/log/myapp" } }]
 }
 ```
 
@@ -105,7 +106,7 @@ WantedBy=multi-user.target
 
 - 通用 `axle_host` + `libaxle_shared.so` 部署一次（框架包）。
 - 每个业务插件编成 `.so`，用**同一工具链/共享 libaxle**（C++ ABI）。
-- config `plugins` 列出路径；host `dlopen` 每个并调 `axle_register`。
+- config `plugins` 列出插件（路径字符串，或 `{path, config}`）；host `dlopen` 每个并调 `axle_register(srv, config)`，把每插件的 `config` json 原样透传。
 - host 不 `dlclose`——插件 handler 代码进程生命周期内常驻。
 - 升级插件：替换 `.so`，重启 host（无热加载）。
 - **`--config`**：`axle_host --config <path>`（等价位置参 `<path>`）。未知 flag 或配置不可读 →

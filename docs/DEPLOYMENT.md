@@ -63,7 +63,9 @@ runtime fetch); the client transport **libcurl** is a build dependency — link 
   "rate_limit_per_sec": 100,
   "lifecycle": { "stall_threshold_ms": 5000, "shutdown": { "drain_timeout_ms": 8000 } },
   "slow_request_ms": 3000,
-  "plugins": ["/opt/myapp/lib/my_plugin.so"]   // plugin mode only
+  // plugin mode: each entry is a path string, or {path, config} where config is
+  // opaque json handed to the plugin's axle_register
+  "plugins": [{ "path": "/opt/myapp/lib/my_plugin.so", "config": { "log_path": "/var/log/myapp" } }]
 }
 ```
 
@@ -112,7 +114,7 @@ WantedBy=multi-user.target
 
 - Deploy the generic `axle_host` + `libaxle_shared.so` once (framework package).
 - Ship each business plugin as a `.so` built against the **same toolchain / shared libaxle** (C++ ABI).
-- List plugin paths in config `plugins`; the host `dlopen`s each and calls `axle_register`.
+- List plugins in config `plugins` (a path string, or `{path, config}`); the host `dlopen`s each and calls `axle_register(srv, config)`, passing the per-plugin `config` json through opaque.
 - The host never `dlclose`s — plugin handler code stays resident for the process lifetime.
 - Upgrade a plugin: replace the `.so`, restart the host (no hot reload).
 - **`--config`:** `axle_host --config <path>` (equivalent to positional `<path>`). Unknown flag or

@@ -51,7 +51,7 @@ cat > "$OUT/plugin_entry.cpp" <<EOF
 #include <axle/plugin.h>
 #include "${NAME}_routes.gen.h"
 AXLE_PLUGIN {
-  register_${NAME}_routes_gen(srv);
+  register_${NAME}_routes_gen(srv, config);
 }
 EOF
 
@@ -120,7 +120,7 @@ int main() {
   axle::Config cfg = axle::Config::defaults();
   cfg.transports[0].port = $PORT; cfg.admin_enabled = false;
   axle::Server srv(cfg);
-  register_${NAME}_routes_gen(srv);
+  register_${NAME}_routes_gen(srv, nlohmann::json::object());
   std::thread t([&]{ srv.run(); });
   for (int i = 0; i < 300 && !srv.is_running(); ++i)
     std::this_thread::sleep_for(std::chrono::milliseconds(10));

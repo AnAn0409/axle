@@ -26,7 +26,7 @@ int main() {
   axle::Config cfg = axle::Config::defaults();
   cfg.transports[0].port = 18094; cfg.admin_enabled = false;
   axle::Server srv(cfg);
-  register_jobs_routes_gen(srv);
+  register_jobs_routes_gen(srv, nlohmann::json::object());
   srv.run();
 }
 EOF

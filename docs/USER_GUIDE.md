@@ -276,10 +276,13 @@ server that ignores Range and replies 200 restarts the file (truncate).
 
 ### Plugin delivery
 
-The scaffold's `plugin_entry.cpp` exports `axle_register`, which calls the generated route table
-(then your `extend` hook). Build it as a MODULE linking `axle_shared`, list the `.so` in config
-`plugins`, run `./axle_host --config axle.json`. Plugins share the host's toolchain / shared libaxle
-(C++ ABI); the host never dlcloses. See `examples/lamps_service`.
+The scaffold's `plugin_entry.cpp` exports `axle_register(srv, config)`, which calls the generated
+route table (then your `extend` hook). Build it as a MODULE linking `axle_shared`, list the `.so` in
+config `plugins`, run `./axle_host --config axle.json`. Each `plugins` entry is a path string or
+`{"path", "config"}`; the host hands that opaque `config` json straight to `axle_register`, so a
+service reads its own settings (e.g. `config.get<MyCfg>()` into its store) and the framework never
+interprets it. Plugins share the host's toolchain / shared libaxle (C++ ABI); the host never
+dlcloses. See `examples/lamps_service`.
 
 ### Logging
 
@@ -529,7 +532,7 @@ Other config:
 | `admin.enabled` / `admin.bind` / `admin.port` / `admin.workers` | true / 127.0.0.1 / 18081 / 4 | separate admin transport (healthz/metrics/threadz), exempt from main admission |
 | `security.allow_cidr` | `[]` (allow all) | CIDR allow-list |
 | `rate_limit_per_sec` | `0` (disabled) | global rate limit |
-| `plugins` | `[]` | plugin .so paths (plugin mode) |
+| `plugins` | `[]` | plugin entries (plugin mode): a path string, or `{"path", "config"}` where `config` is opaque json passed through to the plugin |
 | `route_overrides` | `[]` | per-route tighten-only `{match:"METHOD /pat", timeout_ms}`; widening rejected at startup |
 | `lifecycle.shutdown.drain_timeout_ms` | `8000` | bounded drain budget |
 | `lifecycle.stall_threshold_ms` | `5000` | watchdog stall threshold |

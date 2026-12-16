@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Axle generic host (plugin mode): loads business.so plugins listed in config
-// "plugins", calls each plugin's axle_register(Server&), then runs. No dlclose
+// "plugins", calls each plugin's axle_register(Server&, config), then runs. No dlclose
 // (handler code stays resident). Library-mode users write their own main instead.
 //
 // Args: `axle_host --config <path>` or `axle_host <path>` (equivalent);
@@ -71,7 +71,8 @@ int main(int argc, char** argv) {
     srv.platform(agent.get());
   }
 
-  for (const auto& path : cfg.plugins) {
+  for (const auto& plugin : cfg.plugins) {
+    const std::string& path = plugin.path;
 #ifdef _WIN32
     HMODULE h = LoadLibraryA(path.c_str());
     if (!h) {
@@ -95,7 +96,7 @@ int main(int argc, char** argv) {
       if (cfg.strict_plugins) return 3;
       continue;
     }
-    reg(srv);
+    reg(srv, plugin.config);
     std::printf("[host] loaded plugin: %s\n", path.c_str());
     // intentionally no dlclose: plugin handler code must stay resident.
   }

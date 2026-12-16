@@ -21,11 +21,12 @@ extend hook. One processor per command, headers in `include/`, sources in `src/`
 ## Layout
 
 - `lamps.openapi.yaml` — the interface definition (command list + schemas).
-- `include/` — `lamps_store.h` (shared state), `<command>_processor.h`, `lamps_dto.gen.h`,
-  `lamps_routes.gen.h` (generated).
+- `include/` — `lamps_cfg.h` (business config struct), `lamps_store.h` (shared state, holds the
+  parsed config), `<command>_processor.h`, `lamps_dto.gen.h`, `lamps_routes.gen.h` (generated).
 - `src/` — `<command>_processor.cpp` (filled bodies), `lamps_routes.gen.cpp` (generated wiring),
   `lamps_extend.cpp` (escape-hatch hook, gets `store`).
-- `plugin_entry.cpp` — calls `register_lamps_routes_gen`.
+- `plugin_entry.cpp` — calls `register_lamps_routes_gen(srv, config)`; `config` is the plugin's
+  opaque json from `axle.json` `plugins[].config`, parsed into `LampsCfg` by the store.
 
 ## Workflow
 
@@ -42,7 +43,7 @@ cd ../.. && cmake -S . -B build -G Ninja && cmake --build build
 From the repo root (after the root build above):
 
 ```sh
-echo '{"plugins":["./build/lamps_plugin.so"],"transports":[{"bind":"127.0.0.1","port":18080}]}' > axle.json
+echo '{"plugins":[{"path":"./build/lamps_plugin.so","config":{"charset":"utf-8"}}],"transports":[{"bind":"127.0.0.1","port":18080}]}' > axle.json
 ./build/axle_host --config axle.json
 ```
 

@@ -23,7 +23,10 @@ int main() {
   axle::Config cfg = axle::Config::defaults();
   cfg.transports[0].port = PORT; cfg.admin_enabled = false;
   axle::Server srv(cfg);
-  register_lamps_routes_gen(srv);
+  // Business config flows in through the plugin entry; pass it directly here.
+  // A non-default charset proves it reaches the store and the download handler.
+  nlohmann::json config = {{"charset", "ascii"}};
+  register_lamps_routes_gen(srv, config);
 
   std::thread t([&] { srv.run(); });
   wait_up(srv);
@@ -70,6 +73,8 @@ int main() {
   auto dl = cli.Get("/logs/lamp-1.log/content");
   ck(dl && dl->status == 200 && dl->body.find("self-test") != std::string::npos,
      "GET /logs/lamp-1.log/content -> 200 download");
+  ck(dl && dl->get_header_value("Content-Type").find("charset=ascii") != std::string::npos,
+     "download Content-Type reflects the configured charset");
   auto part = cli.Get("/logs/lamp-1.log/content", httplib::Headers{{"Range", "bytes=0-5"}});
   ck(part && part->status == 206, "download Range bytes=0-5 -> 206 (resumable)");
   auto bad = cli.Get("/logs/a..b/content");

@@ -34,7 +34,7 @@ int main(int argc, char** argv) {
   auto reg = reinterpret_cast<axle::PluginRegisterFn>(dlsym(h, "axle_register"));
 #endif
   if (!reg) { std::printf("FAIL: plugin missing axle_register\n"); return 1; }
-  reg(srv);
+  reg(srv, nlohmann::json::object());
 
   std::thread t([&] { srv.run(); });
   for (int i = 0; i < 300 && !srv.is_running(); ++i)
