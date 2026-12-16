@@ -43,6 +43,8 @@ struct CallOpts {
   // saved from an earlier Result.headers. If the file changed since, the server
   // replies 200 (whole file) instead of a 206 that would splice onto stale bytes.
   std::string if_range;
+  bool follow = false;     // follow 3xx redirects (Authorization drops cross-host)
+  int max_redirects = 5;   // hop cap when follow is set
 };
 
 class Client {

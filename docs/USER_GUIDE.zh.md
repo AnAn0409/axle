@@ -254,7 +254,7 @@ es.start();   // SSE 解析 + 自动重连 + Last-Event-ID
 |---|---|
 | `get(path, retries=0)` / `post(path, body, content_type="application/json", retries=0)` | 一元；传输失败/5xx 重试 |
 | `get_stream(path, Receiver, CallOpts={})` / `download(path, dest_path, CallOpts={})` | 数据面；不重试 |
-| `CallOpts` | `timeout_ms`（0 => 客户端默认 5000 ms）、`headers`（额外 `"Name: Value"` 请求头）、`resume`（仅 download） |
+| `CallOpts` | `timeout_ms`（0 => 客户端默认 5000 ms）、`headers`（额外 `"Name: Value"` 请求头）、`resume` + `if_range`（断点续传；`if_range` 带回保存的 ETag）、`follow` + `max_redirects`（跟随 3xx；跨 host 自动剥 Authorization） |
 | `Result` | `status` / `body` / `elapsed_ms` / `bytes` / `error` / `ok()`（2xx） |
 | `Metric.ok` | 拿到了 HTTP 响应（`status != 0`）——不一定 2xx |
 | 设置 | `set_idempotency_key(key)`、`set_request_id(rid)`、`set_tls(ca_cert_path)`、`set_timeout_ms(ms)`、`set_metrics_callback(fn)` |

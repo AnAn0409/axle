@@ -46,6 +46,9 @@ int main() {
   srv.get("/dl", [&](const axle::Request&, axle::Response& res) {
     res.file(src.string(), "text/plain");
   });
+  srv.get("/redir", [](const axle::Request&, axle::Response& res) {
+    res.status(302).header("Location", "/dl");
+  });
 
   std::thread t([&] { srv.run(); });
   for (int i = 0; i < 300 && !srv.is_running(); ++i)
@@ -156,6 +159,19 @@ int main() {
     auto rbad = cli.download("/dl", dest.string(), stale);
     ck(rbad.status == 200 && read_file(dest) == payload, "If-Range stale -> 200 full restart");
     fs::remove(dest);
+  }
+  // follow: a 302 is returned as-is unless CallOpts.follow opts into redirects
+  {
+    std::string body;
+    auto sink = [&](std::string_view c, uint64_t, uint64_t) { body.append(c); return true; };
+    axle::CallOpts plain;
+    auto r1 = cli.get_stream("/redir", sink, plain);
+    ck(r1.status == 302, "redirect not followed by default -> 302");
+    body.clear();
+    axle::CallOpts following;
+    following.follow = true;
+    auto r2 = cli.get_stream("/redir", sink, following);
+    ck(r2.status == 200 && body == payload, "follow=true -> follows the 302 to the file");
   }
   // response headers are exposed on every Result, looked up case-insensitively
   {

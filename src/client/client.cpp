@@ -189,6 +189,13 @@ struct Client::Impl {
     curl_easy_setopt(h, CURLOPT_TIMEOUT_MS, t);
     curl_easy_setopt(h, CURLOPT_CONNECTTIMEOUT_MS, std::min<long>(t, 5000));
     curl_easy_setopt(h, CURLOPT_NOSIGNAL, 1L);  // required for timeouts off the main thread
+    if (opts.follow) {
+      curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION, 1L);
+      curl_easy_setopt(h, CURLOPT_MAXREDIRS, static_cast<long>(opts.max_redirects));
+      curl_easy_setopt(h, CURLOPT_REDIR_PROTOCOLS_STR, "HTTP,HTTPS");  // never pivot to file:// etc.
+      // CURLOPT_UNRESTRICTED_AUTH stays off, so curl drops Authorization/Cookie
+      // when a redirect crosses to a different host.
+    }
     if (scheme == "https") {
       curl_easy_setopt(h, CURLOPT_SSL_VERIFYPEER, 1L);
       curl_easy_setopt(h, CURLOPT_SSL_VERIFYHOST, 2L);

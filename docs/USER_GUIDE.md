@@ -265,7 +265,7 @@ Quick reference:
 |---|---|
 | `get(path, retries=0)` / `post(path, body, content_type="application/json", retries=0)` | unary; retry on transport failure / 5xx |
 | `get_stream(path, Receiver, CallOpts={})` / `download(path, dest_path, CallOpts={})` | data plane; not retried |
-| `CallOpts` | `timeout_ms` (0 => client default, 5000 ms), `headers` (extra `"Name: Value"` request headers), `resume` (download only) |
+| `CallOpts` | `timeout_ms` (0 => client default, 5000 ms), `headers` (extra `"Name: Value"` request headers), `resume` + `if_range` (resumable download; `if_range` carries a saved ETag), `follow` + `max_redirects` (follow 3xx; Authorization drops cross-host) |
 | `Result` | `status` / `body` / `elapsed_ms` / `bytes` / `error` / `ok()` (2xx) |
 | `Metric.ok` | got an HTTP response (`status != 0`) — not necessarily 2xx |
 | Settings | `set_idempotency_key(key)`, `set_request_id(rid)`, `set_tls(ca_cert_path)`, `set_timeout_ms(ms)`, `set_metrics_callback(fn)` |
