@@ -169,6 +169,7 @@ cmake --build build
 ## 文档
 
 - **[lamps_service 示例](examples/lamps_service)** — 完整接口定义文件 demo + `tools/new_service.sh` 脚手架。
+- **[lamps_client 示例](examples/lamps_client)** — 可运行的 `axle::Client` demo（一元、流式、断点续传下载、SSE）。
 - **[用户手册](docs/USER_GUIDE.zh.md)** — API 参考、业务约定、代码生成、配置、FAQ。
 - **[部署指南](docs/DEPLOYMENT.zh.md)** — 生产构建、systemd、观测、TLS、验证。
 - [English README](README.md) · [English User Guide](docs/USER_GUIDE.md) · [Deployment](docs/DEPLOYMENT.md)

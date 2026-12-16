@@ -168,6 +168,7 @@ struct Client::Impl {
   int port;
   std::string scheme = "http";
   std::string key, rid, ca;
+  std::vector<std::string> default_headers;
   long timeout_ms = 5000;
   std::function<void(const Client::Metric&)> metrics;
 
@@ -176,11 +177,15 @@ struct Client::Impl {
   std::string url(const std::string& path) const {
     return scheme + "://" + host + ":" + std::to_string(port) + path;
   }
-  curl_slist* base_headers(const std::string* content_type) const {
+  curl_slist* base_headers(const std::string* content_type,
+                           const std::vector<std::string>* extra = nullptr) const {
     curl_slist* h = nullptr;
+    for (const auto& hdr : default_headers) h = curl_slist_append(h, hdr.c_str());
     if (!key.empty()) h = curl_slist_append(h, ("Idempotency-Key: " + key).c_str());
     if (!rid.empty()) h = curl_slist_append(h, ("X-Request-ID: " + rid).c_str());
     if (content_type) h = curl_slist_append(h, ("Content-Type: " + *content_type).c_str());
+    if (extra)
+      for (const auto& hdr : *extra) h = curl_slist_append(h, hdr.c_str());
     return h;
   }
   void apply_common(CURL* h, curl_slist* hdrs, const CallOpts& opts) const {
@@ -258,6 +263,9 @@ Client::Client(std::string host, int port) : impl_(new Impl(std::move(host), por
 Client::~Client() = default;
 void Client::set_idempotency_key(std::string key) { impl_->key = std::move(key); }
 void Client::set_request_id(std::string rid) { impl_->rid = std::move(rid); }
+void Client::set_default_headers(std::vector<std::string> headers) {
+  impl_->default_headers = std::move(headers);
+}
 void Client::set_tls(const std::string& ca_cert_path) {
   impl_->scheme = "https";
   impl_->ca = ca_cert_path;
@@ -281,7 +289,7 @@ Client::Result Client::get_stream(const std::string& path, Receiver recv, const 
   if (!h) { r.error = "curl_easy_init failed"; impl_->report("GET", path, r); return r; }
   HeaderCtx hc{&r.headers, false, 0, false, -1};
   StreamCtx sc{h, &recv, &hc, 0, 0, false};
-  curl_slist* hdrs = impl_->base_headers(nullptr);
+  curl_slist* hdrs = impl_->base_headers(nullptr, &opts.headers);
   curl_easy_setopt(h, CURLOPT_URL, impl_->url(path).c_str());
   curl_easy_setopt(h, CURLOPT_HTTPGET, 1L);
   curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, &write_to_receiver);
@@ -326,7 +334,7 @@ Client::Result Client::download(const std::string& path, const std::string& dest
     r = Result();
     HeaderCtx hc{&r.headers, resuming, static_cast<long long>(offset), false, -1};
     FileCtx fc{h, dest_path, resuming, &hc, nullptr, 0};
-    curl_slist* hdrs = impl_->base_headers(nullptr);
+    curl_slist* hdrs = impl_->base_headers(nullptr, &opts.headers);
     if (resuming) {
       // Send Range as a plain header, not CURLOPT_RESUME_FROM: curl answers a
       // 200 to RESUME_FROM with CURLE_RANGE_ERROR, but a stale If-Range

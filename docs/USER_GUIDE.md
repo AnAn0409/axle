@@ -268,7 +268,7 @@ Quick reference:
 | `CallOpts` | `timeout_ms` (0 => client default, 5000 ms), `headers` (extra `"Name: Value"` request headers), `resume` + `if_range` (resumable download; `if_range` carries a saved ETag), `follow` + `max_redirects` (follow 3xx; Authorization drops cross-host) |
 | `Result` | `status` / `body` / `elapsed_ms` / `bytes` / `error` / `ok()` (2xx) |
 | `Metric.ok` | got an HTTP response (`status != 0`) — not necessarily 2xx |
-| Settings | `set_idempotency_key(key)`, `set_request_id(rid)`, `set_tls(ca_cert_path)`, `set_timeout_ms(ms)`, `set_metrics_callback(fn)` |
+| Settings | `set_idempotency_key(key)`, `set_request_id(rid)`, `set_default_headers({"Name: Value", ...})` (sent on every call, e.g. Authorization), `set_tls(ca_cert_path)`, `set_timeout_ms(ms)`, `set_metrics_callback(fn)` |
 | `EventSource(host, port, path)` | `on_event(fn)`, `set_tls(ca)`, `start()`, `stop()` |
 
 **Resume caveat:** `download` with `resume=true` sends `Range` and appends the 206 remainder; a
@@ -544,8 +544,10 @@ Other config:
 ## 8. Examples
 
 - `examples/lamps_service` — complete demo (interface definition → generate → fill → `.so`):
-  seven command processors sharing a context, extend hook (auth + `/health` + a Range/206 file
+  seven command processors sharing a store, extend hook (auth + `/health` + a Range/206 file
   download), tests.
+- `examples/lamps_client` — runnable `axle::Client` demo against that service: unary get/post,
+  streaming, resumable download (Range/206 + If-Range), SSE, and latency metrics.
 
 All examples bind loopback.
 

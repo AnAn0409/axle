@@ -92,6 +92,8 @@ set_target_properties(axle_shared PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
 if(AXLE_BUILD_EXAMPLES)
   # Reference interface-definition demo (host mode: lamps_plugin MODULE loaded by axle_host).
   add_subdirectory(examples/lamps_service)
+  # Client demo: exercises axle::Client against the lamps service (both planes).
+  add_subdirectory(examples/lamps_client)
 endif()
 
 # Plugin mode: generic host bin loads business .so plugins.

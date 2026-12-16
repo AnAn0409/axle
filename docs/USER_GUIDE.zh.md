@@ -257,7 +257,7 @@ es.start();   // SSE 解析 + 自动重连 + Last-Event-ID
 | `CallOpts` | `timeout_ms`（0 => 客户端默认 5000 ms）、`headers`（额外 `"Name: Value"` 请求头）、`resume` + `if_range`（断点续传；`if_range` 带回保存的 ETag）、`follow` + `max_redirects`（跟随 3xx；跨 host 自动剥 Authorization） |
 | `Result` | `status` / `body` / `elapsed_ms` / `bytes` / `error` / `ok()`（2xx） |
 | `Metric.ok` | 拿到了 HTTP 响应（`status != 0`）——不一定 2xx |
-| 设置 | `set_idempotency_key(key)`、`set_request_id(rid)`、`set_tls(ca_cert_path)`、`set_timeout_ms(ms)`、`set_metrics_callback(fn)` |
+| 设置 | `set_idempotency_key(key)`、`set_request_id(rid)`、`set_default_headers({"Name: Value", ...})`（每次调用都带，如 Authorization）、`set_tls(ca_cert_path)`、`set_timeout_ms(ms)`、`set_metrics_callback(fn)` |
 | `EventSource(host, port, path)` | `on_event(fn)`、`set_tls(ca)`、`start()`、`stop()` |
 
 **续传注意：** `download` 在 `resume=true` 时发 `Range` 并追加 206 余量；若服务端忽略 Range
@@ -516,7 +516,9 @@ JSON，快速失败，**无热加载**（改 = 重启）。允许注释。最小
 ## 8. 示例
 
 - `examples/lamps_service` —— 完整 demo（接口定义文件 → 生成 → 填体 → `.so`）：七命令 processor
-  共享 context、extend 钩子（鉴权 + `/health` + Range/206 文件下载）、测试。
+  共享 store、extend 钩子（鉴权 + `/health` + Range/206 文件下载）、测试。
+- `examples/lamps_client` —— 可运行的 `axle::Client` demo（打该服务）：一元 get/post、流式、
+  断点续传下载（Range/206 + If-Range）、SSE、耗时 metric。
 
 所有示例绑回环。
 

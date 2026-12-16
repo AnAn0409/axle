@@ -76,6 +76,7 @@ class Client {
 
   void set_idempotency_key(std::string key);     // sent as Idempotency-Key header
   void set_request_id(std::string rid);          // sent as X-Request-ID (trace propagation)
+  void set_default_headers(std::vector<std::string> headers);  // every call, e.g. "Authorization: Bearer x"
   void set_tls(const std::string& ca_cert_path); // https + server cert verification
   void set_timeout_ms(int ms);
   void set_metrics_callback(std::function<void(const Metric&)> fn);  // per-call latency

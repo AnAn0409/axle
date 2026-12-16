@@ -49,6 +49,9 @@ int main() {
   srv.get("/redir", [](const axle::Request&, axle::Response& res) {
     res.status(302).header("Location", "/dl");
   });
+  srv.get("/echo-demo", [](const axle::Request& req, axle::Response& res) {
+    res.text(req.header("X-Demo"));
+  });
 
   std::thread t([&] { srv.run(); });
   for (int i = 0; i < 300 && !srv.is_running(); ++i)
@@ -179,6 +182,21 @@ int main() {
     auto it = g.headers.find("CONTENT-TYPE");
     ck(it != g.headers.end() && it->second.find("application/json") != std::string::npos,
        "header lookup is case-insensitive, value intact");
+  }
+  // default headers (every call) and per-call CallOpts.headers both reach the server
+  {
+    axle::Client c2("127.0.0.1", test_port(0));
+    c2.set_default_headers({"X-Demo: from-default"});
+    auto eh = c2.get("/echo-demo");
+    ck(eh.status == 200 && eh.body == "from-default", "set_default_headers sent on a unary call");
+
+    axle::Client c3("127.0.0.1", test_port(0));
+    std::string got;
+    axle::CallOpts o;
+    o.headers = {"X-Demo: from-call"};
+    c3.get_stream("/echo-demo",
+                  [&](std::string_view c, uint64_t, uint64_t) { got.append(c); return true; }, o);
+    ck(got == "from-call", "CallOpts.headers sent on a streaming call");
   }
   // latency metric: Result.elapsed_ms is populated and the callback fires per call.
   {
