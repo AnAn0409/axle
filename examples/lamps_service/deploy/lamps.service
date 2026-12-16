@@ -1,0 +1,24 @@
+# lamps_service reference systemd unit (see docs/DEPLOYMENT.md).
+# Adjust ExecStart/config paths and CPUQuota/MemoryMax to your platform.
+[Unit]
+Description=lamps (Axle control-plane + data-plane service)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+ExecStart=/opt/lamps/bin/axle_host --config /etc/lamps/axle.json
+WatchdogSec=10
+# TimeoutStopSec MUST exceed lifecycle.shutdown drain_timeout + unload budget.
+TimeoutStopSec=12
+Restart=on-failure
+RestartSec=5
+# cgroup limits live here (the supervisor), not in axle.json.
+CPUQuota=100%
+MemoryMax=64M
+# Hardening (optional, tune to platform):
+NoNewPrivileges=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

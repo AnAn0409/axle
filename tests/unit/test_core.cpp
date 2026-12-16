@@ -154,8 +154,23 @@ static void test_config() {
   CHECK(throws_on_load(write_tmp("axle_badtype.json",
       R"({"transports":[{"type":"carrier_pigeon"}]})")));
 
+  // plugins: a bare path string, an inline config object, and an external
+  // config_file (resolved relative to the axle.json directory).
+  write_tmp("axle_biz.config.json", R"({"log_path":"/var/log/x","charset":"ascii"})");
+  auto plug = write_tmp("axle_plugins.json",
+      R"({"plugins":["a.so", {"path":"b.so","config":{"k":"v"}},
+                       {"path":"c.so","config_file":"axle_biz.config.json"}]})");
+  auto pc = Config::load(plug);
+  CHECK(pc.plugins.size() == 3);
+  CHECK(pc.plugins[0].path == "a.so" && pc.plugins[0].config.empty());
+  CHECK(pc.plugins[1].config.value("k", "") == "v");
+  CHECK(pc.plugins[2].config.value("charset", "") == "ascii");  // loaded from config_file
+  CHECK(throws_on_load(write_tmp("axle_badcfgfile.json",
+      R"({"plugins":[{"path":"d.so","config_file":"missing_xyz.json"}]})")));
+
   for (const auto& n : {"axle_ok.json", "axle_comments.json", "axle_badver.json",
-                        "axle_badworkers.json", "axle_badtype.json"})
+                        "axle_badworkers.json", "axle_badtype.json", "axle_biz.config.json",
+                        "axle_plugins.json", "axle_badcfgfile.json"})
     std::filesystem::remove(std::filesystem::temp_directory_path() / n);
 }
 

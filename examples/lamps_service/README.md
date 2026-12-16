@@ -43,9 +43,12 @@ cd ../.. && cmake -S . -B build -G Ninja && cmake --build build
 From the repo root (after the root build above):
 
 ```sh
-echo '{"plugins":[{"path":"./build/lamps_plugin.so","config":{"charset":"utf-8"}}],"transports":[{"bind":"127.0.0.1","port":18080}]}' > axle.json
-./build/axle_host --config axle.json
+./build/axle_host --config examples/lamps_service/axle.json
 ```
+
+The committed `axle.json` loads `lamps_plugin.so` and points it at `lamps.config.json`
+(the business config: `log_path`, `charset`) — edit either freely. `deploy/lamps.service`
+is a reference systemd unit.
 
 Standalone/SDK alternative: in `examples/lamps_service`, build with
 `cmake -S . -B build -G Ninja -Daxle_DIR=<sdk>/lib/cmake/axle && cmake --build build`, then from

@@ -1,0 +1,7 @@
+{
+  // lamps business config — edit freely. The host passes this verbatim to the
+  // plugin's axle_register(srv, config); LampsStore parses it via
+  // config.get<LampsCfg>(). Comments are allowed (the loader ignores them).
+  "log_path": "",      // "" = temp-dir default; set to e.g. "/var/log/lamps"
+  "charset": "utf-8"   // charset advertised on served log downloads
+}

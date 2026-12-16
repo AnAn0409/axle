@@ -84,12 +84,21 @@ EOF
 cat > "$OUT/axle.json" <<EOF
 { "transports": [ { "bind": "127.0.0.1", "port": $PORT } ],
   "admin": { "enabled": false },
-  "plugins": [ "./build/${NAME}_plugin.so" ] }
+  "plugins": [ { "path": "./build/${NAME}_plugin.so", "config_file": "${NAME}.config.json" } ] }
+EOF
+
+# Business config (separate from the framework config above): the host passes it
+# verbatim to axle_register(srv, config); the store constructor parses it.
+cat > "$OUT/${NAME}.config.json" <<EOF
+{
+  // ${NAME} business config — edit freely. Passed verbatim to the plugin's
+  // axle_register(srv, config); parse it in the store ctor (config.get<MyCfg>()).
+}
 EOF
 
 cat > "$OUT/deploy/$NAME.service" <<EOF
 [Unit]
-Description=$NAME (Axle control-plane service)
+Description=$NAME (Axle control-plane + data-plane service)
 After=network-online.target
 Wants=network-online.target
 

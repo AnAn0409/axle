@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "axle/config.h"
 #include <nlohmann/json.hpp>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -84,11 +85,23 @@ Config Config::load(const std::string& path) {
       } else if (p.is_object() && p.contains("path") && p["path"].is_string()) {
         PluginSpec ps;
         ps.path = p["path"].get<std::string>();
-        if (p.contains("config")) ps.config = p["config"];
+        if (p.contains("config_file") && p["config_file"].is_string()) {
+          // Business config in its own file (separate ownership from the framework
+          // config), resolved relative to this axle.json's directory.
+          auto cf = std::filesystem::path(path).parent_path() / p["config_file"].get<std::string>();
+          std::ifstream in(cf);
+          if (!in) throw std::runtime_error("config: cannot open plugin config_file " + cf.string());
+          std::stringstream ss2;
+          ss2 << in.rdbuf();
+          ps.config = nlohmann::json::parse(ss2.str(), nullptr, /*allow_exceptions=*/true,
+                                            /*ignore_comments=*/true);
+        } else if (p.contains("config")) {
+          ps.config = p["config"];
+        }
         c.plugins.push_back(std::move(ps));
       } else {
         throw std::runtime_error(
-            R"(plugins[] entry must be a path string or {"path":..., "config":{...}})");
+            R"(plugins[] entry must be a path string or {"path":..., "config"|"config_file":...})");
       }
     }
   c.strict_plugins = j.value("strict_plugins", c.strict_plugins);

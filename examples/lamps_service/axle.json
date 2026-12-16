@@ -1,0 +1,10 @@
+{
+  // Run from the repo root:  ./build/axle_host --config examples/lamps_service/axle.json
+  // "path" is relative to the working directory; "config_file" is relative to
+  // this axle.json's directory, so the two files travel together.
+  "transports": [ { "bind": "127.0.0.1", "port": 18080 } ],
+  "admin": { "enabled": true, "port": 18081 },
+  "plugins": [
+    { "path": "./build/lamps_plugin.so", "config_file": "lamps.config.json" }
+  ]
+}
