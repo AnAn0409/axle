@@ -93,9 +93,19 @@ class Client {
   // caller owns replay). Result.body stays empty; bytes counts what was delivered.
   Result get_stream(const std::string& path, Receiver recv, const CallOpts& opts = {});
 
-  // Data plane: download a GET body to a file. With opts.resume=true and an
-  // existing partial file, sends Range and appends the 206 remainder (a server
-  // that ignores Range and replies 200 restarts the file cleanly). Not retried.
+  // Data plane: download a GET body to a file. Contract:
+  //  - Not retried. On any failure the partial file is LEFT at dest_path; resume
+  //    continues it, or the caller deletes it.
+  //  - opts.resume continues an existing partial via Range. A 206 whose
+  //    Content-Range start does not match the offset, or a 416 (the file shrank),
+  //    discards the partial and re-fetches the whole file once.
+  //  - resume assumes the remote representation is unchanged. Pass opts.if_range
+  //    (an ETag saved from an earlier Result.headers) so a changed file makes the
+  //    server reply 200 (full) instead of a 206 that would splice corrupt bytes.
+  //  - Data-plane timeouts differ from unary: connect 5s, abort if it stalls
+  //    (< ~1 KiB/s for 30s), and a 30-min overall cap; CallOpts.timeout_ms
+  //    overrides the cap. A large-but-healthy transfer is never cut off by a
+  //    fixed total deadline.
   Result download(const std::string& path, const std::string& dest_path,
                   const CallOpts& opts = {});
 

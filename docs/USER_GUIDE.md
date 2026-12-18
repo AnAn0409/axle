@@ -271,8 +271,13 @@ Quick reference:
 | Settings | `set_idempotency_key(key)`, `set_request_id(rid)`, `set_default_headers({"Name: Value", ...})` (sent on every call, e.g. Authorization), `set_tls(ca_cert_path)`, `set_timeout_ms(ms)`, `set_metrics_callback(fn)` |
 | `EventSource(host, port, path)` | `on_event(fn)`, `set_tls(ca)`, `start()`, `stop()` |
 
-**Resume caveat:** `download` with `resume=true` sends `Range` and appends the 206 remainder; a
-server that ignores Range and replies 200 restarts the file (truncate).
+**Download contract:** `download` is not retried; on failure the partial file stays at `dest_path`
+(resume continues it, or delete it). With `resume=true` it sends `Range` and appends the 206
+remainder — but a 206 whose `Content-Range` start mismatches the offset, or a 416 (the file shrank),
+discards the partial and re-fetches in full. Resume assumes the file is unchanged; pass `if_range`
+(a saved ETag) so a changed file yields a 200 (full restart) instead of a corrupting splice.
+Data-plane calls (`download`/`get_stream`) use no fixed total deadline: connect 5s, abort if stalled
+(< ~1 KiB/s for 30s), 30-min cap (`CallOpts.timeout_ms` overrides).
 
 ### Plugin delivery
 

@@ -260,8 +260,11 @@ es.start();   // SSE 解析 + 自动重连 + Last-Event-ID
 | 设置 | `set_idempotency_key(key)`、`set_request_id(rid)`、`set_default_headers({"Name: Value", ...})`（每次调用都带，如 Authorization）、`set_tls(ca_cert_path)`、`set_timeout_ms(ms)`、`set_metrics_callback(fn)` |
 | `EventSource(host, port, path)` | `on_event(fn)`、`set_tls(ca)`、`start()`、`stop()` |
 
-**续传注意：** `download` 在 `resume=true` 时发 `Range` 并追加 206 余量；若服务端忽略 Range
-返回 200，则截断重下整个文件。
+**下载契约：** `download` 不重试；失败时半截文件留在 `dest_path`（resume 可续，或自行删除）。
+`resume=true` 时发 `Range` 追加 206 余量——但 206 的 `Content-Range` 起点与 offset 不符、或 416
+（文件变小）时，丢弃半截并整包重下。续传假设文件未变；传 `if_range`（保存的 ETag）可让文件变更时
+返回 200（整包重下）而非拼坏。数据面调用（`download`/`get_stream`）不用固定总超时：连接 5s、停滞
+（< ~1 KiB/s 持续 30s）中止、30 分钟兜底（`CallOpts.timeout_ms` 可覆盖）。
 
 ### 插件交付
 
