@@ -42,7 +42,9 @@ cmake --build build
 - `lamps_plugin.so` — 接口定义文件 demo。
 
 按平台需要 strip/打包。cpp-httplib、nlohmann/json、fmt 已 vendored（运行期无需联网拉取）；客户端传输
-**libcurl** 是构建依赖——链系统包（`libcurl4-openssl-dev`），Windows 上用 `tools/build_curl_zig.sh` 编静态版。
+**libcurl** 是构建*兼运行期*依赖——链系统包（`libcurl4-openssl-dev`，下限 **7.68**；理由见
+`docs/adr/0001-libcurl-dependency.md`），Windows 上用 `tools/build_curl_zig.sh` 编静态版。**目标 rootfs
+必须带 libcurl**（≥7.68，用 https 则需 TLS 后端）；静态链接则把它打进二进制。
 
 ## 2. 配置（`axle.json`）
 
@@ -208,6 +210,8 @@ bash tools/ci/sdk_consume.sh                             # SDK 端到端
 - 服务端出示 `cert`/`key`；`client_ca` 启用客户端证书验证（mTLS）。
 - 客户端证书 CN 经 `req.peer_cert_subject` 暴露给鉴权中间件。
 - 客户端：`cli.set_tls("/etc/axle/ca.crt")` → https + 服务端证书验证。
+- **两道独立 TLS 门槛：** *服务端* TLS 需 `-DAXLE_WITH_TLS=ON`（OpenSSL）；*客户端* TLS 走 libcurl
+  自带的后端（OpenSSL、Schannel 等）。端到端 https 两者都要开——只给服务端开 TLS 不会让客户端有 https，反之亦然。
 - **网络注意：** 设备网 ≠ 可信网。安装/切换类操作需信道级身份 + 防重放（mTLS 一次给全）。证书生命
   周期（初始置备、续期重签、密钥销毁）与校时门控（时钟有效前拒绝 TLS）是平台配套工程。
 - 未开 `AXLE_WITH_TLS` 时 `tls` 配置被忽略，服务明文（仅可信网络）。

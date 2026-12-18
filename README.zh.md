@@ -172,6 +172,7 @@ cmake --build build
 - **[lamps_client 示例](examples/lamps_client)** — 可运行的 `axle::Client` demo（一元、流式、断点续传下载、SSE）。
 - **[用户手册](docs/USER_GUIDE.zh.md)** — API 参考、业务约定、代码生成、配置、FAQ。
 - **[部署指南](docs/DEPLOYMENT.zh.md)** — 生产构建、systemd、观测、TLS、验证。
+- **[升级指南](UPGRADING.md)** — 生成代码契约的破坏性变更 + 迁移步骤。
 - [English README](README.md) · [English User Guide](docs/USER_GUIDE.md) · [Deployment](docs/DEPLOYMENT.md)
 
 ## 致谢

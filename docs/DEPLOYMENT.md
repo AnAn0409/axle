@@ -45,8 +45,11 @@ Artifacts:
 - `lamps_plugin.so` — interface definition demo.
 
 Strip / package as your platform requires. cpp-httplib, nlohmann/json and fmt are vendored (no
-runtime fetch); the client transport **libcurl** is a build dependency — link the system package
-(`libcurl4-openssl-dev`), or on Windows build a static copy with `tools/build_curl_zig.sh`.
+runtime fetch); the client transport **libcurl** is a build *and runtime* dependency — link the
+system package (`libcurl4-openssl-dev`, floor **7.68**; rationale in
+`docs/adr/0001-libcurl-dependency.md`), or on Windows build a static copy with
+`tools/build_curl_zig.sh`. **The target rootfs must ship libcurl** (≥7.68, with a TLS backend if you
+use https); a static link folds it into the binary instead.
 
 ## 2. Configuration (`axle.json`)
 
@@ -221,6 +224,9 @@ Build with `-DAXLE_WITH_TLS=ON` (links OpenSSL). Config:
 - Server presents `cert`/`key`; `client_ca` enables client-certificate verification (mTLS).
 - Client cert CN is exposed as `req.peer_cert_subject` for auth middleware.
 - Client: `cli.set_tls("/etc/axle/ca.crt")` → https + server-cert verification.
+- **Two independent TLS gates:** *server* TLS needs `-DAXLE_WITH_TLS=ON` (OpenSSL); *client* TLS rides
+  on libcurl's own backend (OpenSSL, Schannel, ...). End-to-end https needs both — building the server
+  with TLS does not give the client https, or vice versa.
 - **Network note:** a device network ≠ trusted network. Installation/switching operations need
   channel-level identity + anti-replay (mTLS gives both). Certificate lifecycle (provisioning,
   renewal/re-sign, key destruction) and time-sync gating (reject TLS before the clock is valid)

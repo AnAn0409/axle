@@ -42,3 +42,16 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+---
+
+## libcurl — external dependency (not vendored)
+
+- Copyright (c) Daniel Stenberg and the curl contributors
+- Source: https://curl.se
+- License: the curl License (permissive, MIT-style; full text at
+  https://curl.se/docs/copyright.html)
+- Used as the client transport (unary, streaming, resumable download, SSE).
+  Linked from the system package (Linux floor 7.68, `libcurl4-openssl-dev`) or
+  built locally (Windows: `tools/build_curl_zig.sh`). Not bundled under
+  `third_party/`; the rationale is in `docs/adr/0001-libcurl-dependency.md`.

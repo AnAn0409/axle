@@ -185,6 +185,7 @@ bounded drain on SIGTERM, plugin deployment, observability endpoints. Full guide
 - **[lamps_client example](examples/lamps_client)** — runnable `axle::Client` demo (unary, streaming, resumable download, SSE).
 - **[User Guide](docs/USER_GUIDE.md)** — API reference, business conventions, code generation, configuration, FAQ.
 - **[Deployment Guide](docs/DEPLOYMENT.md)** — production build, systemd, observability, TLS, validation.
+- **[Upgrading](UPGRADING.md)** — breaking changes to the generated-code contract + migration steps.
 - [中文用户手册](docs/USER_GUIDE.zh.md) · [中文部署指南](docs/DEPLOYMENT.zh.md)
 
 ## Acknowledgements

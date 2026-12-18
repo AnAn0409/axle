@@ -13,5 +13,8 @@ This product bundles third-party software, each under its own license
   - nlohmann/json (MIT)
   - fmt (MIT)
 
+It also requires libcurl (curl License) at build and run time as the client
+transport; libcurl is linked from the system or built locally, not bundled.
+
 Axle's design borrows ideas from gRPC, Tencent tRPC-C++, and Tencent spp
 (ideas only; no code copied from those projects).
