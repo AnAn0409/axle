@@ -24,6 +24,22 @@ struct CurlGlobal {
 };
 void ensure_curl() { static CurlGlobal g; }
 
+// One reusable easy handle per thread. curl keeps live connections, the DNS cache
+// and the session-ID cache on a handle, so reusing it lets repeated calls to the
+// same host skip the TCP/TLS handshake. curl_easy_reset before each call clears
+// the per-request options but keeps those caches. The handle is freed when its
+// thread exits. (A cross-thread pool is a separate design; this is per-thread.)
+struct ThreadEasy {
+  CURL* h = nullptr;
+  ~ThreadEasy() { if (h) curl_easy_cleanup(h); }
+};
+thread_local ThreadEasy g_thread_easy;
+CURL* acquire_handle() {
+  if (!g_thread_easy.h) g_thread_easy.h = curl_easy_init();
+  if (g_thread_easy.h) curl_easy_reset(g_thread_easy.h);
+  return g_thread_easy.h;
+}
+
 // ---- write callbacks (named functions: curl_easy_setopt is variadic, so a
 // ---- lambda would NOT decay to a function pointer through the varargs) ----
 
@@ -259,8 +275,8 @@ struct Client::Impl {
                        const std::string* ct, int retries) {
     Client::Result last;
     for (int attempt = 0; attempt <= retries; ++attempt) {
-      CURL* h = curl_easy_init();
-      if (!h) { last.error = "curl_easy_init failed"; break; }
+      CURL* h = acquire_handle();
+      if (!h) { last.error = "curl handle unavailable"; break; }
       std::string acc;
       BodyCtx bc{&acc, max_response_bytes, 0, false};
       curl_slist* hdrs = base_headers(ct);
@@ -288,7 +304,6 @@ struct Client::Impl {
       curl_easy_getinfo(h, CURLINFO_TOTAL_TIME_T, &us);
       last.elapsed_ms = static_cast<double>(us) / 1000.0;
       curl_slist_free_all(hdrs);
-      curl_easy_cleanup(h);
 
       if (bc.exceeded || rc == CURLE_FILESIZE_EXCEEDED) {  // body over cap: not retryable
         last.status = 0;
@@ -340,8 +355,8 @@ Client::Result Client::post(const std::string& path, const std::string& body,
 
 Client::Result Client::get_stream(const std::string& path, Receiver recv, const CallOpts& opts) {
   Result r;
-  CURL* h = curl_easy_init();
-  if (!h) { r.error = "curl_easy_init failed"; impl_->report("GET", path, r); return r; }
+  CURL* h = acquire_handle();
+  if (!h) { r.error = "curl handle unavailable"; impl_->report("GET", path, r); return r; }
   const uint64_t cap = impl_->effective_max(opts);
   HeaderCtx hc{&r.headers, false, 0, false, -1};
   StreamCtx sc{h, &recv, &hc, cap, 0, 0, false, false};
@@ -372,7 +387,6 @@ Client::Result Client::get_stream(const std::string& path, Receiver recv, const 
     r.error = curl_easy_strerror(rc);
   }
   curl_slist_free_all(hdrs);
-  curl_easy_cleanup(h);
   impl_->report("GET", path, r);
   return r;
 }
@@ -386,8 +400,8 @@ Client::Result Client::download(const std::string& path, const std::string& dest
   // with a 206 whose Content-Range start does not match our offset — a clean
   // full re-download (a mis-aligned splice would silently corrupt the file).
   for (int attempt = 0; attempt < 2; ++attempt) {
-    CURL* h = curl_easy_init();
-    if (!h) { r.error = "curl_easy_init failed"; break; }
+    CURL* h = acquire_handle();
+    if (!h) { r.error = "curl handle unavailable"; break; }
     curl_off_t offset = 0;
     if (allow_resume) {
       std::error_code ec;
@@ -425,7 +439,6 @@ Client::Result Client::download(const std::string& path, const std::string& dest
     curl_easy_getinfo(h, CURLINFO_TOTAL_TIME_T, &us);
     if (fc.fp) std::fclose(fc.fp);
     curl_slist_free_all(hdrs);
-    curl_easy_cleanup(h);
 
     if (hc.range_mismatch || (resuming && code == 416)) {
       // The partial no longer lines up with the file: a 206 that started at the
