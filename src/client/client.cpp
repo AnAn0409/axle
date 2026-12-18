@@ -188,11 +188,11 @@ struct Client::Impl {
       for (const auto& hdr : *extra) h = curl_slist_append(h, hdr.c_str());
     return h;
   }
+  // Options shared by every transfer. Timeouts are applied separately: the
+  // control plane wants one bounded deadline, the data plane must not be cut
+  // off mid-transfer (see apply_bounded_timeout / apply_stream_timeout).
   void apply_common(CURL* h, curl_slist* hdrs, const CallOpts& opts) const {
     curl_easy_setopt(h, CURLOPT_HTTPHEADER, hdrs);
-    long t = opts.timeout_ms > 0 ? opts.timeout_ms : timeout_ms;
-    curl_easy_setopt(h, CURLOPT_TIMEOUT_MS, t);
-    curl_easy_setopt(h, CURLOPT_CONNECTTIMEOUT_MS, std::min<long>(t, 5000));
     curl_easy_setopt(h, CURLOPT_NOSIGNAL, 1L);  // required for timeouts off the main thread
     if (opts.follow) {
       curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION, 1L);
@@ -213,6 +213,22 @@ struct Client::Impl {
       curl_easy_setopt(h, CURLOPT_SSL_VERIFYHOST, 2L);
       if (!ca.empty()) curl_easy_setopt(h, CURLOPT_CAINFO, ca.c_str());
     }
+  }
+  // Control plane (unary): one total deadline for the whole call.
+  void apply_bounded_timeout(CURL* h, const CallOpts& opts) const {
+    long t = opts.timeout_ms > 0 ? opts.timeout_ms : timeout_ms;
+    curl_easy_setopt(h, CURLOPT_TIMEOUT_MS, t);
+    curl_easy_setopt(h, CURLOPT_CONNECTTIMEOUT_MS, std::min<long>(t, 5000));
+  }
+  // Data plane (stream/download): a total deadline alone would kill a large but
+  // healthy transfer, so bound the connect, abort on a stall (< 1 KiB/s for 30 s),
+  // and keep a generous overall backstop. CallOpts.timeout_ms overrides the cap.
+  void apply_stream_timeout(CURL* h, const CallOpts& opts) const {
+    curl_easy_setopt(h, CURLOPT_CONNECTTIMEOUT_MS, 5000L);
+    curl_easy_setopt(h, CURLOPT_LOW_SPEED_LIMIT, 1024L);  // bytes/sec
+    curl_easy_setopt(h, CURLOPT_LOW_SPEED_TIME, 30L);     // ...sustained this long
+    long cap = opts.timeout_ms > 0 ? opts.timeout_ms : 30 * 60 * 1000L;
+    curl_easy_setopt(h, CURLOPT_TIMEOUT_MS, cap);
   }
   void report(const char* method, const std::string& path, const Client::Result& r) const {
     if (metrics) metrics(Client::Metric{method, path, r.status, r.elapsed_ms, r.bytes, r.status != 0});
@@ -241,6 +257,7 @@ struct Client::Impl {
       curl_easy_setopt(h, CURLOPT_HEADERFUNCTION, &header_collect);
       curl_easy_setopt(h, CURLOPT_HEADERDATA, &hc);
       apply_common(h, hdrs, {});
+      apply_bounded_timeout(h, {});
 
       CURLcode rc = curl_easy_perform(h);
       long code = 0;
@@ -304,6 +321,7 @@ Client::Result Client::get_stream(const std::string& path, Receiver recv, const 
   curl_easy_setopt(h, CURLOPT_HEADERFUNCTION, &header_collect);
   curl_easy_setopt(h, CURLOPT_HEADERDATA, &hc);
   impl_->apply_common(h, hdrs, opts);
+  impl_->apply_stream_timeout(h, opts);
 
   CURLcode rc = curl_easy_perform(h);
   long code = 0;
@@ -358,6 +376,7 @@ Client::Result Client::download(const std::string& path, const std::string& dest
     curl_easy_setopt(h, CURLOPT_HEADERFUNCTION, &header_collect);
     curl_easy_setopt(h, CURLOPT_HEADERDATA, &hc);
     impl_->apply_common(h, hdrs, opts);
+    impl_->apply_stream_timeout(h, opts);
 
     CURLcode rc = curl_easy_perform(h);
     long code = 0;
