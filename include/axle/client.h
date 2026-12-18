@@ -45,6 +45,7 @@ struct CallOpts {
   std::string if_range;
   bool follow = false;     // follow 3xx redirects (Authorization drops cross-host)
   int max_redirects = 5;   // hop cap when follow is set
+  uint64_t max_bytes = 0;  // response body cap; 0 => the client default
 };
 
 class Client {
@@ -79,6 +80,7 @@ class Client {
   void set_default_headers(std::vector<std::string> headers);  // every call, e.g. "Authorization: Bearer x"
   void set_tls(const std::string& ca_cert_path); // https + server cert verification
   void set_timeout_ms(int ms);
+  void set_max_response_bytes(uint64_t bytes);  // cap any response body; 0 = unlimited
   void set_metrics_callback(std::function<void(const Metric&)> fn);  // per-call latency
 
   // Unary (buffered body). Retries on transport failure / 5xx; 4xx is not retried.

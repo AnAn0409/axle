@@ -27,10 +27,20 @@ void ensure_curl() { static CurlGlobal g; }
 // ---- write callbacks (named functions: curl_easy_setopt is variadic, so a
 // ---- lambda would NOT decay to a function pointer through the varargs) ----
 
-// Buffered: append to a std::string (unary get/post).
+// Buffered: append to a std::string (unary get/post), aborting past the cap.
+struct BodyCtx {
+  std::string* out;
+  uint64_t max_bytes = 0;  // 0 = unlimited
+  uint64_t received = 0;
+  bool exceeded = false;
+};
 size_t write_to_string(char* p, size_t s, size_t n, void* ud) {
-  static_cast<std::string*>(ud)->append(p, s * n);
-  return s * n;
+  auto* c = static_cast<BodyCtx*>(ud);
+  size_t bytes = s * n;
+  if (c->max_bytes && c->received + bytes > c->max_bytes) { c->exceeded = true; return 0; }
+  c->out->append(p, bytes);
+  c->received += bytes;
+  return bytes;
 }
 
 std::string trim_ascii(const std::string& s) {
@@ -89,13 +99,16 @@ struct StreamCtx {
   CURL* h;
   const Receiver* recv;
   HeaderCtx* hc;
+  uint64_t max_bytes = 0;  // 0 = unlimited
   uint64_t received = 0;
   uint64_t total = 0;
   bool have_total = false;
+  bool exceeded = false;
 };
 size_t write_to_receiver(char* p, size_t s, size_t n, void* ud) {
   auto* c = static_cast<StreamCtx*>(ud);
   size_t bytes = s * n;
+  if (c->max_bytes && c->received + bytes > c->max_bytes) { c->exceeded = true; return 0; }
   if (!c->have_total) {  // headers have arrived by the first body byte
     if (c->hc->full_size >= 0) c->total = static_cast<uint64_t>(c->hc->full_size);
     else {
@@ -116,13 +129,16 @@ struct FileCtx {
   std::string dest;
   bool resume = false;
   HeaderCtx* hc = nullptr;
+  uint64_t max_bytes = 0;  // 0 = unlimited
   FILE* fp = nullptr;
   uint64_t written = 0;
+  bool exceeded = false;
 };
 size_t write_to_file(char* p, size_t s, size_t n, void* ud) {
   auto* c = static_cast<FileCtx*>(ud);
   if (c->hc->range_mismatch) return 0;  // bad 206 offset: refuse, caller retries full
   size_t bytes = s * n;
+  if (c->max_bytes && c->written + bytes > c->max_bytes) { c->exceeded = true; return 0; }
   if (!c->fp) {
     long code = 0;
     curl_easy_getinfo(c->h, CURLINFO_RESPONSE_CODE, &code);
@@ -170,6 +186,7 @@ struct Client::Impl {
   std::string key, rid, ca;
   std::vector<std::string> default_headers;
   long timeout_ms = 5000;
+  uint64_t max_response_bytes = 64ull * 1024 * 1024;  // 64 MiB safety net; 0 = unlimited
   std::function<void(const Client::Metric&)> metrics;
 
   Impl(std::string h, int p) : host(std::move(h)), port(p) {}
@@ -230,6 +247,9 @@ struct Client::Impl {
     long cap = opts.timeout_ms > 0 ? opts.timeout_ms : 30 * 60 * 1000L;
     curl_easy_setopt(h, CURLOPT_TIMEOUT_MS, cap);
   }
+  uint64_t effective_max(const CallOpts& opts) const {
+    return opts.max_bytes > 0 ? opts.max_bytes : max_response_bytes;
+  }
   void report(const char* method, const std::string& path, const Client::Result& r) const {
     if (metrics) metrics(Client::Metric{method, path, r.status, r.elapsed_ms, r.bytes, r.status != 0});
   }
@@ -242,6 +262,7 @@ struct Client::Impl {
       CURL* h = curl_easy_init();
       if (!h) { last.error = "curl_easy_init failed"; break; }
       std::string acc;
+      BodyCtx bc{&acc, max_response_bytes, 0, false};
       curl_slist* hdrs = base_headers(ct);
       curl_easy_setopt(h, CURLOPT_URL, url(path).c_str());
       if (body) {
@@ -252,7 +273,8 @@ struct Client::Impl {
         curl_easy_setopt(h, CURLOPT_HTTPGET, 1L);
       }
       curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, &write_to_string);
-      curl_easy_setopt(h, CURLOPT_WRITEDATA, &acc);
+      curl_easy_setopt(h, CURLOPT_WRITEDATA, &bc);
+      curl_easy_setopt(h, CURLOPT_MAXFILESIZE_LARGE, static_cast<curl_off_t>(max_response_bytes));
       HeaderCtx hc{&last.headers, false, 0, false, -1};
       curl_easy_setopt(h, CURLOPT_HEADERFUNCTION, &header_collect);
       curl_easy_setopt(h, CURLOPT_HEADERDATA, &hc);
@@ -264,13 +286,21 @@ struct Client::Impl {
       curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE, &code);
       curl_off_t us = 0;
       curl_easy_getinfo(h, CURLINFO_TOTAL_TIME_T, &us);
-      last.status = static_cast<int>(code);
-      last.body = std::move(acc);
       last.elapsed_ms = static_cast<double>(us) / 1000.0;
-      last.bytes = last.body.size();
-      last.error = (rc == CURLE_OK || code != 0) ? std::string() : curl_easy_strerror(rc);
       curl_slist_free_all(hdrs);
       curl_easy_cleanup(h);
+
+      if (bc.exceeded || rc == CURLE_FILESIZE_EXCEEDED) {  // body over cap: not retryable
+        last.status = 0;
+        last.body.clear();
+        last.bytes = 0;
+        last.error = "response body exceeds " + std::to_string(max_response_bytes) + "-byte cap";
+        break;
+      }
+      last.status = static_cast<int>(code);
+      last.body = std::move(acc);
+      last.bytes = last.body.size();
+      last.error = (rc == CURLE_OK || code != 0) ? std::string() : curl_easy_strerror(rc);
 
       if (rc == CURLE_OK && code < 500) break;  // definitive 2xx-4xx: stop retrying
       if (attempt < retries)
@@ -295,6 +325,7 @@ void Client::set_tls(const std::string& ca_cert_path) {
   impl_->ca = ca_cert_path;
 }
 void Client::set_timeout_ms(int ms) { impl_->timeout_ms = ms; }
+void Client::set_max_response_bytes(uint64_t bytes) { impl_->max_response_bytes = bytes; }
 void Client::set_metrics_callback(std::function<void(const Metric&)> fn) {
   impl_->metrics = std::move(fn);
 }
@@ -311,13 +342,15 @@ Client::Result Client::get_stream(const std::string& path, Receiver recv, const 
   Result r;
   CURL* h = curl_easy_init();
   if (!h) { r.error = "curl_easy_init failed"; impl_->report("GET", path, r); return r; }
+  const uint64_t cap = impl_->effective_max(opts);
   HeaderCtx hc{&r.headers, false, 0, false, -1};
-  StreamCtx sc{h, &recv, &hc, 0, 0, false};
+  StreamCtx sc{h, &recv, &hc, cap, 0, 0, false, false};
   curl_slist* hdrs = impl_->base_headers(nullptr, &opts.headers);
   curl_easy_setopt(h, CURLOPT_URL, impl_->url(path).c_str());
   curl_easy_setopt(h, CURLOPT_HTTPGET, 1L);
   curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, &write_to_receiver);
   curl_easy_setopt(h, CURLOPT_WRITEDATA, &sc);
+  curl_easy_setopt(h, CURLOPT_MAXFILESIZE_LARGE, static_cast<curl_off_t>(cap));
   curl_easy_setopt(h, CURLOPT_HEADERFUNCTION, &header_collect);
   curl_easy_setopt(h, CURLOPT_HEADERDATA, &hc);
   impl_->apply_common(h, hdrs, opts);
@@ -331,8 +364,13 @@ Client::Result Client::get_stream(const std::string& path, Receiver recv, const 
   r.status = static_cast<int>(code);
   r.elapsed_ms = static_cast<double>(us) / 1000.0;
   r.bytes = sc.received;
-  // CURLE_WRITE_ERROR just means the Receiver asked to stop — not a failure.
-  if (rc != CURLE_OK && rc != CURLE_WRITE_ERROR && code == 0) r.error = curl_easy_strerror(rc);
+  if (sc.exceeded || rc == CURLE_FILESIZE_EXCEEDED) {
+    r.status = 0;
+    r.error = "response body exceeds " + std::to_string(cap) + "-byte cap";
+  } else if (rc != CURLE_OK && rc != CURLE_WRITE_ERROR && code == 0) {
+    // CURLE_WRITE_ERROR alone just means the Receiver asked to stop — not a failure.
+    r.error = curl_easy_strerror(rc);
+  }
   curl_slist_free_all(hdrs);
   curl_easy_cleanup(h);
   impl_->report("GET", path, r);
@@ -343,6 +381,7 @@ Client::Result Client::download(const std::string& path, const std::string& dest
                                 const CallOpts& opts) {
   Result r;
   bool allow_resume = opts.resume;
+  const uint64_t cap = impl_->effective_max(opts);
   // At most two passes: the resume attempt, then — only if the server answered
   // with a 206 whose Content-Range start does not match our offset — a clean
   // full re-download (a mis-aligned splice would silently corrupt the file).
@@ -358,7 +397,7 @@ Client::Result Client::download(const std::string& path, const std::string& dest
     bool resuming = allow_resume && offset > 0;
     r = Result();
     HeaderCtx hc{&r.headers, resuming, static_cast<long long>(offset), false, -1};
-    FileCtx fc{h, dest_path, resuming, &hc, nullptr, 0};
+    FileCtx fc{h, dest_path, resuming, &hc, cap, nullptr, 0, false};
     curl_slist* hdrs = impl_->base_headers(nullptr, &opts.headers);
     if (resuming) {
       // Send Range as a plain header, not CURLOPT_RESUME_FROM: curl answers a
@@ -373,6 +412,7 @@ Client::Result Client::download(const std::string& path, const std::string& dest
     curl_easy_setopt(h, CURLOPT_HTTPGET, 1L);
     curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, &write_to_file);
     curl_easy_setopt(h, CURLOPT_WRITEDATA, &fc);
+    curl_easy_setopt(h, CURLOPT_MAXFILESIZE_LARGE, static_cast<curl_off_t>(cap));
     curl_easy_setopt(h, CURLOPT_HEADERFUNCTION, &header_collect);
     curl_easy_setopt(h, CURLOPT_HEADERDATA, &hc);
     impl_->apply_common(h, hdrs, opts);
@@ -399,8 +439,14 @@ Client::Result Client::download(const std::string& path, const std::string& dest
     r.status = static_cast<int>(code);
     r.elapsed_ms = static_cast<double>(us) / 1000.0;
     r.bytes = fc.written;
-    if (!fc.fp && code != 0) r.error = "cannot open destination file";
-    else if (rc != CURLE_OK && code == 0) r.error = curl_easy_strerror(rc);
+    if (fc.exceeded || rc == CURLE_FILESIZE_EXCEEDED) {
+      r.status = 0;
+      r.error = "response body exceeds " + std::to_string(cap) + "-byte cap";
+    } else if (!fc.fp && code != 0) {
+      r.error = "cannot open destination file";
+    } else if (rc != CURLE_OK && code == 0) {
+      r.error = curl_easy_strerror(rc);
+    }
     break;
   }
   impl_->report("GET", path, r);

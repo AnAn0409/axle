@@ -176,6 +176,20 @@ int main() {
     auto r2 = cli.get_stream("/redir", sink, following);
     ck(r2.status == 200 && body == payload, "follow=true -> follows the 302 to the file");
   }
+  // response body cap: over the limit aborts (status 0 + error); under it is normal
+  {
+    axle::Client capped("127.0.0.1", test_port(0));
+    capped.set_max_response_bytes(10);  // /dl serves 20 bytes
+    auto over = capped.get("/dl");
+    ck(over.status == 0 && over.error.find("exceeds") != std::string::npos,
+       "unary body over the cap -> status 0 + error");
+    auto sover = capped.get_stream("/dl", [](std::string_view, uint64_t, uint64_t) { return true; });
+    ck(sover.status == 0 && sover.error.find("exceeds") != std::string::npos,
+       "stream body over the cap -> aborted");
+    capped.set_max_response_bytes(1000);
+    auto under = capped.get("/dl");
+    ck(under.status == 200 && under.body.size() == payload.size(), "under the cap -> normal 200");
+  }
   // response headers are exposed on every Result, looked up case-insensitively
   {
     ck(g.headers.count("content-type") == 1, "Result.headers has Content-Type");
