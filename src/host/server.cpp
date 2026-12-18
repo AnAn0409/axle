@@ -133,6 +133,11 @@ struct Server::Impl {
   std::map<int, std::uint64_t> by_status_;
   std::map<std::string, std::uint64_t> by_route_;
   std::atomic<int> in_flight{0};
+  // Lock-free counters bumped on the request path (no metrics_mu_ on the hot path).
+  std::atomic<std::uint64_t> timeouts_total{0};       // async deadline exceeded
+  std::atomic<std::uint64_t> cancellations_total{0};  // client disconnect / canceled
+  std::atomic<std::uint64_t> rate_limited_total{0};   // rate-limit filter rejects (429)
+  std::atomic<std::uint64_t> rejected_total{0};       // any middleware admission reject
   std::atomic<int> state{0};  // 0 init, 1 running, 2 draining
   IPlatformAgent* agent = nullptr;
   std::vector<std::function<void()>> on_start_, on_drain_, on_unload_;
@@ -252,6 +257,28 @@ struct Server::Impl {
     out += "axl_request_duration_ms_bucket{le=\"+Inf\"} " + std::to_string(cum) + "\n";
     out += "axl_request_duration_ms_sum " + std::to_string(lat_sum_.load()) + "\n";
     out += "axl_request_duration_ms_count " + std::to_string(lat_count_.load()) + "\n";
+    // Gauges: live load. Executor groups are few, so the label set stays bounded.
+    out += "# TYPE axl_in_flight gauge\n";
+    out += "axl_in_flight " + std::to_string(in_flight.load()) + "\n";
+    {
+      std::lock_guard<std::mutex> lk(exec_mu_);
+      out += "# TYPE axl_executor_pending gauge\n";
+      for (const auto& kv : executors_)
+        out += "axl_executor_pending{group=\"" + kv.first + "\"} " +
+               std::to_string(kv.second.pending()) + "\n";
+      out += "# TYPE axl_executor_stalled gauge\n";
+      for (const auto& kv : executors_)
+        out += "axl_executor_stalled{group=\"" + kv.first + "\"} " +
+               (kv.second.stalled(cfg.stall_threshold_ms) ? "1" : "0") + "\n";
+    }
+    out += "# TYPE axl_timeouts_total counter\n";
+    out += "axl_timeouts_total " + std::to_string(timeouts_total.load()) + "\n";
+    out += "# TYPE axl_cancellations_total counter\n";
+    out += "axl_cancellations_total " + std::to_string(cancellations_total.load()) + "\n";
+    out += "# TYPE axl_rate_limited_total counter\n";
+    out += "axl_rate_limited_total " + std::to_string(rate_limited_total.load()) + "\n";
+    out += "# TYPE axl_rejected_total counter\n";
+    out += "axl_rejected_total " + std::to_string(rejected_total.load()) + "\n";
     return out;
   }
 
@@ -359,19 +386,21 @@ struct Server::Impl {
       // Wait for Finish, polling client disconnect + deadline.
       auto deadline = std::chrono::steady_clock::now() +
                       std::chrono::milliseconds(m.route->deadline_ms);
-      bool disconnected = false, timed_out = false;
+      bool disconnected = false;
       while (!done.finished()) {
         if (req.client_disconnected()) { disconnected = true; break; }
-        if (std::chrono::steady_clock::now() >= deadline) { timed_out = true; break; }
+        if (std::chrono::steady_clock::now() >= deadline) break;  // deadline exceeded
         done.wait_for(10);
       }
       if (done.finished()) {
         finalize(*res_ptr);  // HB via Completion -> safe read of task-written Response
       } else if (disconnected) {
         req.ctx.cancel();    // disconnect -> cancel chain
+        cancellations_total.fetch_add(1);
         Response r; r.set_request_id(req.ctx.rid()); r.error(Status(Code::kCanceled));
         finalize(r);
       } else {               // timed_out: late task Finish/write discarded, never read
+        timeouts_total.fetch_add(1);
         Response r; r.set_request_id(req.ctx.rid()); r.error(Status(Code::kDeadlineExceeded));
         finalize(r);
       }
@@ -398,6 +427,8 @@ struct Server::Impl {
           if (res.status_code() == 200) res.error(fst);
           reason = "filtered";
           short_circuit = true;
+          rejected_total.fetch_add(1);
+          if (fst.code == Code::kResourceExhausted) rate_limited_total.fetch_add(1);
           break;
         }
       }
@@ -433,7 +464,11 @@ struct Server::Impl {
                               res.status_code(), reason, cancel_source));
     }
     req.ctx.end();  // terminate generation after response
-    if (res.status_code() == 0) { hs.status = 499; return; }  // kCanceled: no body
+    if (res.status_code() == 0) {  // kCanceled: no body
+      cancellations_total.fetch_add(1);
+      hs.status = 499;
+      return;
+    }
     for (const auto& kv : res.headers()) hs.set_header(kv.first, kv.second);
     if (res.is_file()) {
       // Data-plane download: leave status unset so the engine picks 200 (full)

@@ -152,7 +152,7 @@ systemd `SIGKILL` 为最后兜底。据此设 `TimeoutStopSec`（如 drain 8s + 
 
 ## 6. 生产观测
 
-- 抓 `http://127.0.0.1:18081/metrics`（Prometheus）：请求计数、时延直方图、SSE 丢弃。
+- 抓 `http://127.0.0.1:18081/metrics`（Prometheus）：按路由/状态请求计数、时延直方图、in-flight 与各 executor pending/stalled gauge、超时/取消/限流/拒绝计数、SSE 丢弃。
 - `http://127.0.0.1:18081/healthz` 探活/就绪（running/draining）。
 - `http://127.0.0.1:18081/threadz` 线程账单 + 执行组队列水位（排障第一入口）。
 - 结构化 access-log（rid/reason/cancel）+ 慢请求 WARN → stdout → journald。

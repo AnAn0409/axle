@@ -434,6 +434,28 @@ static void test_overrides() {
   CHECK(r.override_timeout("GET", "/s", 50) == 0);    // sync: ignored
 }
 
+static void test_metrics() {
+  Config cfg = Config::defaults();
+  cfg.transports[0].port = test_port(10);
+  cfg.admin_enabled = true;
+  cfg.admin_port = test_port(11);
+  Server srv(cfg);
+  srv.get("/x", [](const Request&, Response& r) { r.text("ok"); });
+  std::thread t([&] { srv.run(); });
+  for (int i = 0; i < 300 && !srv.is_running(); ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  Client("127.0.0.1", test_port(10)).get("/x");  // generate request metrics
+  Client admin("127.0.0.1", test_port(11));
+  auto m = admin.get("/metrics", 5);  // retry while the admin transport warms up
+  CHECK(m.status == 200);
+  for (const char* name : {"axl_in_flight", "axl_executor_pending", "axl_executor_stalled",
+                           "axl_timeouts_total", "axl_cancellations_total",
+                           "axl_rate_limited_total", "axl_rejected_total"})
+    CHECK(m.body.find(name) != std::string::npos);
+  srv.stop();
+  t.join();
+}
+
 int main() {
   test_status();
   test_router();
@@ -453,6 +475,7 @@ int main() {
   test_typed_json();
   test_disconnect();
   test_overrides();
+  test_metrics();
   std::printf("test_core: %d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

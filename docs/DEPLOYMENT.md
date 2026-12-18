@@ -162,7 +162,7 @@ Rolling upgrade: stop old instance (drains in-flight), start new. Clients reconn
 
 ## 6. Observability in production
 
-- Scrape `http://127.0.0.1:18081/metrics` (Prometheus): requests, latency histogram, SSE drops.
+- Scrape `http://127.0.0.1:18081/metrics` (Prometheus): request counts by route/status, latency histogram, in-flight + per-executor pending/stalled gauges, timeout / cancel / rate-limit / reject counters, SSE drops.
 - `http://127.0.0.1:18081/healthz` for liveness/readiness (running/draining).
 - `http://127.0.0.1:18081/threadz` for thread budget + executor queue watermarks (first debug stop).
 - Structured access-log (rid, reason, cancel) + slow-request WARN to stdout → journald.
