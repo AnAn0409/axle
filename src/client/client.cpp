@@ -197,7 +197,14 @@ struct Client::Impl {
     if (opts.follow) {
       curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION, 1L);
       curl_easy_setopt(h, CURLOPT_MAXREDIRS, static_cast<long>(opts.max_redirects));
-      curl_easy_setopt(h, CURLOPT_REDIR_PROTOCOLS_STR, "HTTP,HTTPS");  // never pivot to file:// etc.
+      // Pin redirects to HTTP(S); never let a 3xx pivot to file://, gopher://, etc.
+      // The string form needs curl >= 7.85; the bitmask covers the older floor
+      // (it is deprecated there-but-warned only on newer curl, hence the guard).
+#if CURL_AT_LEAST_VERSION(7, 85, 0)
+      curl_easy_setopt(h, CURLOPT_REDIR_PROTOCOLS_STR, "HTTP,HTTPS");
+#else
+      curl_easy_setopt(h, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
+#endif
       // CURLOPT_UNRESTRICTED_AUTH stays off, so curl drops Authorization/Cookie
       // when a redirect crosses to a different host.
     }

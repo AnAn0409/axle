@@ -177,3 +177,27 @@ jobs:
           -DCMAKE_PREFIX_PATH=$PWD/curl-arm-prefix
       - name: Build (aarch64)
         run: cmake --build build-arm
+
+  # Floor check: build + run the full suite against the oldest supported libcurl
+  # (7.68 on focal). Guards against any curl API newer than the floor slipping in
+  # — e.g. CURLOPT_REDIR_PROTOCOLS_STR is 7.85+, so client.cpp version-guards it.
+  curl-floor:
+    runs-on: ubuntu-latest
+    container: ubuntu:20.04
+    steps:
+      # focal is EOL: its apt repos moved to old-releases.ubuntu.com. git is
+      # installed before checkout (the action needs it inside the container).
+      - name: Bootstrap focal + toolchain (curl 7.68)
+        run: |
+          sed -i -e 's|archive.ubuntu.com|old-releases.ubuntu.com|g' \
+                 -e 's|security.ubuntu.com|old-releases.ubuntu.com|g' /etc/apt/sources.list
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            git ca-certificates g++ cmake ninja-build curl libcurl4-openssl-dev
+          curl --version | head -1
+      - uses: actions/checkout@v4
+      - name: Configure + build + full ctest (curl 7.68 floor)
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+          (cd build && ctest --output-on-failure)
